@@ -1,0 +1,30 @@
+{
+  "hospital_name": "VO1 - Jednoduché plánování (2 dny)",
+  "total_days": 2,
+  "start_weekday": 0,
+  "weekday_day_doctors": 1,
+  "weekend_day_doctors": 1,
+  "weekday_night_doctors": 1,
+  "weekend_night_doctors": 1,
+  "day_qualifications": {},
+  "night_qualifications": {},
+  "slot_overrides": [],
+  "doctors": [
+    {
+      "name": "Adam",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Barbora",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    }
+  ],
+  "rules": [
+    {
+      "type": "MAX_ONE_SHIFT_PER_DAY",
+      "doctor_name": null
+    }
+  ]
+}

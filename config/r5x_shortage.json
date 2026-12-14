@@ -1,0 +1,90 @@
+{
+  "hospital_name": "R5X - Nedostatek personálu v pátek",
+  "total_days": 7,
+  "start_weekday": 0,
+  "weekday_day_doctors": 2,
+  "weekend_day_doctors": 2,
+  "weekday_night_doctors": 2,
+  "weekend_night_doctors": 2,
+  "day_qualifications": {},
+  "night_qualifications": {},
+  "slot_overrides": [],
+  "doctors": [
+    {
+      "name": "Adam",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Barbora",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Cyril",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "David",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Eva",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Filip",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    }
+  ],
+  "rules": [
+    {
+      "type": "MAX_ONE_SHIFT_PER_DAY",
+      "doctor_name": null
+    },
+    {
+      "type": "DOCTOR_AVAILABILITY",
+      "doctor_name": "Adam",
+      "forbidden_days": [4],
+      "forbidden_weekdays": [],
+      "exception_days": [],
+      "allowed_shift_type": "ANY",
+      "from_day": 0,
+      "to_day": null
+    },
+    {
+      "type": "DOCTOR_AVAILABILITY",
+      "doctor_name": "Barbora",
+      "forbidden_days": [4],
+      "forbidden_weekdays": [],
+      "exception_days": [],
+      "allowed_shift_type": "ANY",
+      "from_day": 0,
+      "to_day": null
+    },
+    {
+      "type": "DOCTOR_AVAILABILITY",
+      "doctor_name": "Cyril",
+      "forbidden_days": [4],
+      "forbidden_weekdays": [],
+      "exception_days": [],
+      "allowed_shift_type": "ANY",
+      "from_day": 0,
+      "to_day": null
+    },
+    {
+      "type": "DOCTOR_AVAILABILITY",
+      "doctor_name": "David",
+      "forbidden_days": [4],
+      "forbidden_weekdays": [],
+      "exception_days": [],
+      "allowed_shift_type": "ANY",
+      "from_day": 0,
+      "to_day": null
+    }
+  ]
+}

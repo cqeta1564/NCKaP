@@ -1,0 +1,129 @@
+{
+  "hospital_name": "O4V - Rozpis na čtyři týdny se změnami v čase",
+  "total_days": 28,
+  "start_weekday": 0,
+  "weekday_day_doctors": 3,
+  "weekend_day_doctors": 2,
+  "weekday_night_doctors": 2,
+  "weekend_night_doctors": 2,
+  "day_qualifications": {},
+  "night_qualifications": {},
+  "slot_overrides": [],
+  "doctors": [
+    {
+      "name": "Adam",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Barbora",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Cyril",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "David",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Eva",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Filip",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Gabriela",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Hana",
+      "qualifications": [],
+      "preferred_shift_type": "ANY"
+    },
+    {
+      "name": "Ivan",
+      "qualifications": [],
+      "preferred_shift_type": "NIGHT"
+    },
+    {
+      "name": "Jana",
+      "qualifications": [],
+      "preferred_shift_type": "DAY"
+    }
+  ],
+  "rules": [
+    {
+      "type": "MAX_ONE_SHIFT_PER_DAY",
+      "doctor_name": null
+    },
+    {
+      "type": "DOCTOR_AVAILABILITY",
+      "doctor_name": "Adam",
+      "forbidden_days": [7, 8, 9, 10, 11, 12, 13],
+      "forbidden_weekdays": [],
+      "exception_days": [],
+      "allowed_shift_type": "ANY",
+      "from_day": 0,
+      "to_day": null
+    },
+    {
+      "type": "DOCTOR_AVAILABILITY",
+      "doctor_name": "Barbora",
+      "forbidden_days": [],
+      "forbidden_weekdays": [0],
+      "exception_days": [21],
+      "allowed_shift_type": "ANY",
+      "from_day": 0,
+      "to_day": null
+    },
+    {
+      "type": "DOCTOR_AVAILABILITY",
+      "doctor_name": "Cyril",
+      "forbidden_days": [],
+      "forbidden_weekdays": [],
+      "exception_days": [],
+      "allowed_shift_type": "DAY",
+      "from_day": 0,
+      "to_day": 13
+    },
+    {
+      "type": "SHIFT_COUNT_LIMIT",
+      "doctor_name": "David",
+      "scope": "TOTAL",
+      "shift_type": "ANY",
+      "min_shifts": 0,
+      "max_shifts": 8
+    },
+    {
+      "type": "DOCTOR_PAIR",
+      "mode": "FORBIDDEN_TOGETHER",
+      "primary_doctor": "Eva",
+      "related_doctors": ["Filip"],
+      "active_weekdays": [0, 1, 2, 3, 4]
+    },
+    {
+      "type": "MAX_CONSECUTIVE",
+      "max_consecutive": 3,
+      "mode": "WORKING_DAYS",
+      "doctor_name": "Gabriela"
+    },
+    {
+      "type": "SHIFT_COUNT_LIMIT",
+      "doctor_name": "Hana",
+      "scope": "PER_WEEK",
+      "shift_type": "DAY",
+      "min_shifts": 1,
+      "max_shifts": null
+    }
+  ]
+}

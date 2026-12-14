@@ -1,0 +1,8 @@
+{
+  "worker_count": 4,
+  "mode": "UNLIMITED",
+  "limit_count": 10,
+  "timeout_seconds": 15.0,
+  "max_stored_schedules": 100,
+  "default_scenario": "config/vo1_simple.json"
+}
