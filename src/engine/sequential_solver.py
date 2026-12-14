@@ -151,11 +151,12 @@ class SequentialSolver:
                 return False
         return True
 
-    def generate_prefixes(self, target_prefix_count: int) -> tuple:
+    def generate_prefixes(self, target_prefix_count: int, max_depth=None) -> tuple:
         """
         Rozvětví počáteční směny do šířky na disjunktní prefixy pro paralelní procesy.
 
         :param target_prefix_count: Cílový minimální počet nezávislých prefixových úloh.
+        :param max_depth: Volitelná maximální hloubka rozvětvení směn.
         :return: Trojice (seznam_prefixu, index_nasledujici_smeny, pocet_navstivenych_uzlu).
         """
         is_feasible, unused_reason = self.check_feasibility()
@@ -166,9 +167,10 @@ class SequentialSolver:
         current_slot_index = 0
         visited_nodes = 0
         total_slots = len(self._slots)
+        depth_limit = total_slots if max_depth is None else min(total_slots, max_depth)
 
         while (
-            current_slot_index < total_slots
+            current_slot_index < depth_limit
             and len(prefixes) > 0
             and len(prefixes) < target_prefix_count
         ):
