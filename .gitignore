@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.idea/
+.venv/
+venv/
+.coverage
+htmlcov/
+lock.dat
+logs/*.log
+output/*
+!logs/.gitkeep
+!output/.gitkeep
