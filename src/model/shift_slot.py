@@ -134,6 +134,15 @@ class ShiftSlot:
         """
         return dict(self._required_qualifications)
 
+    @property
+    def has_qualification_requirements(self) -> bool:
+        """
+        Zjistí, zda směna vyžaduje alespoň jednu odbornou atestaci.
+
+        :return: True, pokud směna vyžaduje nějakou atestaci, jinak False.
+        """
+        return len(self._required_qualifications) > 0
+
     def is_weekend(self) -> bool:
         """
         Zjistí, zda směna připadá na sobotu nebo neděli.
