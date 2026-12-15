@@ -247,6 +247,8 @@ class TestStorageAndUI(unittest.TestCase):
     def test_live_mid_run_requirement_changes_doctor_edit_and_overrides(self):
         """Ověří úpravu lékařů, denních výjimek a změnu režimu za aktivně běžícího výpočtu."""
         app_settings_file = os.path.join("config", "app_settings.json")
+        with open(app_settings_file, "r", encoding="utf-8") as original_file:
+            original_raw_content = original_file.read()
         original_app_settings = ConfigLoader.load_app_settings(app_settings_file)
         large_scenario = ConfigLoader.load_scenario(os.path.join("config", "vt2_availability.json"))
         settings = dict(original_app_settings)
@@ -281,7 +283,8 @@ class TestStorageAndUI(unittest.TestCase):
             self.assertIn("aktualizovány", joined)
             self.assertIn("Mimořádná kapacita", joined)
         finally:
-            ConfigLoader.save_app_settings(original_app_settings, app_settings_file)
+            with open(app_settings_file, "w", encoding="utf-8") as restored_file:
+                restored_file.write(original_raw_content)
 
 
 if __name__ == "__main__":
