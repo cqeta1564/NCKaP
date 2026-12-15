@@ -207,6 +207,44 @@ class TestSolver(unittest.TestCase):
         self.assertEqual(len(schedules), 0)
         self.assertEqual(visited_nodes, 0)
 
+    def test_contradictory_rules_and_ethical_warnings(self):
+        """Ověří detekci protichůdných pravidel (dovolená vs minimum směn) a etických upozornění."""
+        contradictory = HospitalScenario(
+            hospital_name="Konfliktní oddělení",
+            total_days=7,
+            doctors=[Doctor("Adam"), Doctor("Barbora"), Doctor("Cyril")],
+            rules=[
+                MaxOneShiftPerDayRule(),
+                DoctorAvailabilityRule("Adam", forbidden_days=[0, 1, 2, 3, 4, 5]),
+                ShiftCountLimitRule("Adam", scope=SCOPE_PER_WEEK, min_shifts=3),
+            ],
+        )
+        solver = SequentialSolver(contradictory)
+        feasible, reason = solver.check_feasibility()
+        self.assertFalse(feasible)
+        self.assertIn("Konflikt pravidel pro lékaře Adam", reason)
+
+        unethical_scenario = HospitalScenario(
+            hospital_name="Bez ochranných pravidel",
+            total_days=7,
+            doctors=[Doctor("Adam"), Doctor("Barbora")],
+            rules=[],
+        )
+        warnings = SequentialSolver(unethical_scenario).check_ethical_warnings()
+        self.assertEqual(len(warnings), 3)
+
+        ethical_scenario = HospitalScenario(
+            hospital_name="Eticky ošetřené oddělení",
+            total_days=7,
+            doctors=[Doctor("Adam"), Doctor("Barbora"), Doctor("Cyril")],
+            rules=[
+                MaxOneShiftPerDayRule(),
+                RestAfterNightShiftRule(),
+                MaxConsecutiveRule(5, CONSECUTIVE_WORKING_DAYS),
+            ],
+        )
+        self.assertEqual(SequentialSolver(ethical_scenario).check_ethical_warnings(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -325,7 +325,7 @@ Každý scénář v `config/*.json` definuje:
 | **Souběžné spuštění druhé instance (`lock.dat` obsahuje `0xFF`)** | `InstanceLock.acquire()` přečte první bajt `0xFF`, vypíše srozumitelnou chybovou zprávu a ukončí novou instanci s návratovým kódem `1`. | Použijte již běžící okno aplikace. Pokud předchozí běh skončil tvrdým pádem OS, spusťte `bin\run.bat --unlock`. |
 | **Neplatný vstup z klávesnice v menu** | `InputReader` zachytí `ValueError` či hodnotu mimo rozsah v `try / except` cyklu a vyzve k opravě bez pádu programu. | Zadejte hodnotu v požadovaném formátu a rozsahu vypsaném ve výzvě. |
 | **Chybný formát JSON nebo odkaz na neexistujícího lékaře v pravidle** | `ConfigLoader` zachytí chybu parsování či `KeyError` / `ValueError`, zachová předchozí platný scénář a vypíše přesnou příčinu chyby. | Opravte překlep v názvu klíče nebo jména lékaře v JSON souboru. |
-| **Protichůdná pravidla / nedostatek lékařů (např. scénář `R5X`)** | `SequentialSolver.check_feasibility()` odhalí neřešitelný den či chybějící atestaci před startem procesů a přepne stav na `INFEASIBLE` s popisem konfliktního dne. | Upravte dostupnost lékařů nebo snižte požadovanou kapacitu směny v konfliktní den. |
+| **Protichůdná pravidla / nedostatek lékařů (např. scénář `R5X` nebo konflikt dovolené s minimem směn)** | `SequentialSolver.check_feasibility()` odhalí neřešitelný den, chybějící atestaci i spor mezi dostupností a minimálním počtem směn ještě před startem procesů a přepne stav na `INFEASIBLE`. Současně metoda `check_ethical_warnings()` upozorní na chybějící etická omezení (24h služby bez odpočinku). | Upravte dostupnost lékařů, snižte požadované minimum směn nebo doplňte ochranná pravidla odpočinku. |
 | **Pád / restart OS uprostřed výpočtu** | Každý řádek v `logs/activity_*.log` je ihned po zápisu vyprázdněn na disk voláním `flush()`, takže log obsahuje poslední stav každého PID až do okamžiku výpadku. | Po startu OS odemkněte `bin\run.bat --unlock` a zvolte `[11]` pro analýzu posledního souboru v `logs/`. |
 
 ---
@@ -333,7 +333,7 @@ Každý scénář v `config/*.json` definuje:
 ## 10. Ověření, testování a validace
 
 ### 10.1 Automatizované unit a integrační testy (`unittest`) a pokrytí (`coverage`)
-Sada **35 automatizovaných testů** ve složce `/test` (spouštěná přes `bin\run_tests.bat`) dosahuje při měření nástrojem `coverage` (`python -m coverage run --source=src -m unittest discover -s test`) celkového pokrytí **86 %** celého balíčku `src` (přičemž doménový model, pravidla, sekvenční řešič i paralelní koordinátor mají pokrytí **88–100 %**). Testy pokrývají:
+Sada **37 automatizovaných testů** ve složce `/test` (spouštěná přes `bin\run_tests.bat`) dosahuje při měření nástrojem `coverage` (`python -m coverage run --source=src -m unittest discover -s test`) celkového pokrytí **87 %** celého balíčku `src` (přičemž doménový model, pravidla, sekvenční řešič i paralelní koordinátor mají pokrytí **88–100 %**). Testy pokrývají:
 - **`test_model.py`:** Tvorba entit, normalizace atestací, validace neplatných vstupů (`assertRaises(ValueError)`), detekce víkendů, bezduplicitní hashování rozpisů v `set()` (`__eq__`, `__hash__`) a formátování výstupu.
 - **`test_rules.py`:** Kontrola `NotImplementedError` na rozhraní `SchedulingRuleInterface`, pozitivní, negativní i hraniční testy všech 6 pravidel, včasné ořezávání nedosažitelných minim a serializace přes `RuleFactory`.
 - **`test_solver.py`:** Bezduplicitnost generátoru kombinací (`yield`) a ověření všech 5 referenčních scénářů ze zadání (`VO1`, `VT2`, `VU3`, `O4V`, `R5X`).

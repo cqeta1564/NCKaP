@@ -244,6 +244,45 @@ class TestStorageAndUI(unittest.TestCase):
             if os.path.isfile(exported_txt):
                 os.remove(exported_txt)
 
+    def test_live_mid_run_requirement_changes_doctor_edit_and_overrides(self):
+        """Ověří úpravu lékařů, denních výjimek a změnu režimu za aktivně běžícího výpočtu."""
+        app_settings_file = os.path.join("config", "app_settings.json")
+        original_app_settings = ConfigLoader.load_app_settings(app_settings_file)
+        large_scenario = ConfigLoader.load_scenario(os.path.join("config", "vt2_availability.json"))
+        settings = dict(original_app_settings)
+        settings["worker_count"] = 2
+        coordinator = ParallelCoordinator(log_directory=self.temp_dir)
+
+        try:
+            commands = iter([
+                "1",
+                "10",
+                "7", "5", "UPRAVIT", "chirurgie", "DAY",
+                "8", "PRIDAT", "1", "DAY", "1", "n",
+                "0", "a",
+                "8", "2", "LIMIT", "3", "20", "a",
+                "0",
+            ])
+            outputs = []
+            reader = InputReader(
+                input_function=lambda unused_prompt: next(commands),
+                output_function=lambda message: outputs.append(message),
+            )
+            controller = ConsoleController(
+                coordinator=coordinator,
+                initial_scenario=large_scenario,
+                settings=settings,
+                reader=reader,
+                output_function=lambda message: outputs.append(message),
+            )
+            controller.run_interactive_loop()
+            self.assertFalse(coordinator.is_active())
+            joined = "\n".join(outputs)
+            self.assertIn("aktualizovány", joined)
+            self.assertIn("Mimořádná kapacita", joined)
+        finally:
+            ConfigLoader.save_app_settings(original_app_settings, app_settings_file)
+
 
 if __name__ == "__main__":
     unittest.main()

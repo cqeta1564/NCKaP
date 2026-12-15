@@ -3,13 +3,14 @@
 import os
 
 from src.engine.parallel_coordinator import ParallelCoordinator
+from src.engine.sequential_solver import SequentialSolver
 from src.engine.worker_process import (
     ALLOWED_EXECUTION_MODES,
     MODE_LIMIT,
     MODE_TIMEOUT,
     MODE_UNLIMITED,
 )
-from src.model.doctor import ALLOWED_SHIFT_PREFERENCES, Doctor, SHIFT_ANY
+from src.model.doctor import ALLOWED_SHIFT_PREFERENCES, Doctor, SHIFT_ANY, SHIFT_DAY, SHIFT_NIGHT
 from src.model.hospital_scenario import HospitalScenario
 from src.model.shift_slot import WEEKDAY_NAMES
 from src.rules.rules import (
@@ -147,10 +148,11 @@ class ConsoleController:
         )
 
     def _handle_start(self):
-        """Zahájí paralelní vyhledávání rozpisů na pozadí."""
+        """Zahájí paralelní vyhledávání rozpisů na pozadí včetně výpisu etických upozornění."""
         if self._coordinator.is_active():
             self._output("Upozornění: Výpočet již běží nebo je pozastaven. Použijte STATUS, RESUME nebo RESTART.")
             return
+        self._print_ethical_warnings()
         self._apply_configuration_to_coordinator()
         self._coordinator.start()
         immediate_status = self._coordinator.get_status()
@@ -158,6 +160,21 @@ class ConsoleController:
             self._output(f"Scénář nemá žádné přípustné řešení: {immediate_status['feasibility_message']}")
         else:
             self._output("Paralelní generování bylo zahájeno na pozadí. Aplikaci můžete plynule ovládat.")
+
+    def _print_ethical_warnings(self):
+        """Zobrazí případná upozornění na chybějící etická či bezpečnostní pravidla rozpisu."""
+        warnings = SequentialSolver(self._scenario).check_ethical_warnings()
+        for warning_text in warnings:
+            self._output("  [!] " + warning_text)
+
+    def _offer_live_restart_if_active(self):
+        """Nabídne okamžitý přepočet, pokud uživatel upravil požadavky za běhu výpočtu."""
+        if self._coordinator.is_active():
+            if self._reader.read_yes_no(
+                "Výpočet stále běží podle předchozích požadavků. Chcete jej nyní restartovat s novou konfigurací?",
+                True,
+            ):
+                self._handle_restart()
 
     def _handle_status(self):
         """Vypíše podrobný stav výpočtu i telemetrii jednotlivých paralelních pracovníků."""
@@ -226,6 +243,9 @@ class ConsoleController:
         """Umožní prohlížet nalezené rozpisy v konzoli a exportovat je do TXT, CSV nebo JSON."""
         schedules = self._coordinator.get_collected_schedules()
         status = self._coordinator.get_status()
+        result_scenario = (
+            self._coordinator.scenario if self._coordinator.scenario is not None else self._scenario
+        )
         self._output(f"\nCelkem nalezeno přípustných rozpisů: {status['found_count']} "
                      f"(v paměti uloženo: {len(schedules)}).")
         if len(schedules) == 0:
@@ -240,26 +260,22 @@ class ConsoleController:
         )
         for index in range(how_many):
             self._output(f"\n--- Rozpis č. {index + 1} ---")
-            self._output(schedules[index].format_for_doctors(self._scenario))
+            self._output(schedules[index].format_for_doctors(result_scenario))
 
         if self._reader.read_yes_no("Chcete uložené rozpisy exportovat do souboru ve složce output?", False):
             export_format = self._reader.read_choice("Formát exportu", ("TXT", "CSV", "JSON"), "TXT")
             base_name = self._reader.read_non_empty_text("Název výstupního souboru (bez přípony)", "rozpis_sluzeb")
             file_path = os.path.join("output", f"{base_name}.{export_format.lower()}")
             if export_format == "TXT":
-                ScheduleExporter.export_text(schedules, self._scenario, file_path)
+                ScheduleExporter.export_text(schedules, result_scenario, file_path)
             elif export_format == "CSV":
-                ScheduleExporter.export_csv(schedules, self._scenario, file_path)
+                ScheduleExporter.export_csv(schedules, result_scenario, file_path)
             else:
-                ScheduleExporter.export_json(schedules, self._scenario, file_path)
+                ScheduleExporter.export_json(schedules, result_scenario, file_path)
             self._output(f"Rozpisy byly úspěšně uloženy do souboru: {file_path}")
 
     def _handle_configure_execution(self):
-        """Umožní změnit režim běhu (BEZ OMEZENÍ, LIMIT N, TIMEOUT X) a počet paralelních procesů."""
-        if self._coordinator.is_active():
-            self._output("Před změnou konfigurace běhu nejprve zastavte aktuální výpočet (volba 6).")
-            return
-
+        """Umožní změnit režim běhu (BEZ OMEZENÍ, LIMIT N, TIMEOUT X) a počet paralelních procesů i za běhu."""
         cpu_total = os.cpu_count() or 4
         self._settings["worker_count"] = self._reader.read_integer(
             f"Počet paralelních výpočetních procesů (dostupná logická jádra: {cpu_total})",
@@ -295,13 +311,10 @@ class ConsoleController:
         )
         ConfigLoader.save_app_settings(self._settings, os.path.join("config", "app_settings.json"))
         self._output("Nastavení běhu bylo aktualizováno a uloženo.")
+        self._offer_live_restart_if_active()
 
     def _handle_json_files_menu(self):
         """Umožní načíst připravený scénář ze složky config nebo uložit aktuální scénář do JSON."""
-        if self._coordinator.is_active():
-            self._output("Před načtením nového scénáře nejprve zastavte běžící výpočet (volba 6).")
-            return
-
         self._output("\n--- Práce s konfiguračními JSON soubory ---")
         self._output("[1] Načíst scénář ze složky config/")
         self._output("[2] Načíst scénář ze zadané vlastní cesty")
@@ -320,10 +333,12 @@ class ConsoleController:
                 picked = self._reader.read_integer("Vyberte číslo souboru", 1, len(files))
                 self._scenario = ConfigLoader.load_scenario(files[picked - 1])
                 self._output(f"Scénář '{self._scenario.hospital_name}' byl úspěšně načten.")
+                self._offer_live_restart_if_active()
             elif sub_choice == 2:
                 custom_path = self._reader.read_non_empty_text("Zadejte cestu k JSON souboru")
                 self._scenario = ConfigLoader.load_scenario(custom_path)
                 self._output(f"Scénář '{self._scenario.hospital_name}' byl úspěšně načten.")
+                self._offer_live_restart_if_active()
             elif sub_choice == 3:
                 file_name = self._reader.read_non_empty_text("Název souboru v config/ (např. vlastni.json)")
                 if not file_name.lower().endswith(".json"):
@@ -335,11 +350,8 @@ class ConsoleController:
             self._output(f"Chyba při práci s JSON konfigurací: {error}")
 
     def _handle_scenario_editor_menu(self):
-        """Interaktivní editor umožňující vytvořit či upravit nemocnici, lékaře a pravidla bez IDE."""
-        if self._coordinator.is_active():
-            self._output("Před úpravou scénáře nejprve zastavte běžící výpočet (volba 6).")
-            return
-
+        """Interaktivní editor umožňující vytvořit či upravit nemocnici, lékaře a pravidla i během výpočtu."""
+        modified = False
         while True:
             self._output("\n--- INTERAKTIVNÍ EDITOR SCÉNÁŘE ---")
             self._output("[1] Zobrazit kompletní detail aktuálního scénáře a pravidel")
@@ -348,22 +360,37 @@ class ConsoleController:
             self._output("[4] Změnit počet dnů a požadované počty lékařů / atestace na směnách")
             self._output("[5] Přidat nové pravidlo plánování")
             self._output("[6] Odebrat existující pravidlo plánování")
+            self._output("[7] Upravit nebo odebrat existujícího lékaře")
+            self._output("[8] Nastavit nebo zrušit mimořádnou kapacitu pro konkrétní den")
             self._output("[0] Návrat do hlavního menu")
-            action = self._reader.read_integer("Zvolte operaci", 0, 6, 0)
+            action = self._reader.read_integer("Zvolte operaci", 0, 8, 0)
             if action == 0:
+                if modified:
+                    self._offer_live_restart_if_active()
                 return
             if action == 1:
                 self._print_scenario_details()
             elif action == 2:
                 self._wizard_create_new_scenario()
+                modified = True
             elif action == 3:
                 self._wizard_add_doctor()
+                modified = True
             elif action == 4:
                 self._wizard_update_horizon_and_capacities()
+                modified = True
             elif action == 5:
                 self._wizard_add_rule()
+                modified = True
             elif action == 6:
                 self._wizard_remove_rule()
+                modified = True
+            elif action == 7:
+                self._wizard_edit_or_remove_doctor()
+                modified = True
+            elif action == 8:
+                self._wizard_manage_slot_overrides()
+                modified = True
 
     def _print_scenario_details(self):
         """Vypíše přehled všech parametrů, lékařů a aktivních pravidel aktuálního scénáře."""
@@ -392,6 +419,9 @@ class ConsoleController:
             self._output("  (žádná dodatečná pravidla)")
         for index in range(len(rules)):
             self._output(f"  [{index + 1}] {rules[index].describe()}")
+        if len(self._scenario.slot_overrides) > 0:
+            self._output(f"Mimořádné denní přepisy směn: {self._scenario.slot_overrides}")
+        self._print_ethical_warnings()
 
     def _wizard_create_new_scenario(self):
         """Průvodce vytvořením nového scénáře nemocnice od nuly přímo v konzoli."""
@@ -476,7 +506,7 @@ class ConsoleController:
 
     def _wizard_add_doctor(self):
         """Přidá nového lékaře do aktuálního scénáře při zachování stávajících směn a pravidel."""
-        existing_names = {doctor.name for doctor in self._scenario.doctors}
+        existing_names = set([doctor.name for doctor in self._scenario.doctors])
         while True:
             name = self._reader.read_non_empty_text("Jméno nového lékaře")
             if name in existing_names:
@@ -689,6 +719,98 @@ class ConsoleController:
         removed = rules.pop(picked - 1)
         self._scenario.set_rules(rules)
         self._output(f"Odebráno pravidlo: {removed.describe()}")
+
+    def _wizard_edit_or_remove_doctor(self):
+        """Umožní změnit atestace či preferenci existujícího lékaře nebo jej ze scénáře odebrat."""
+        doctors = self._scenario.doctors
+        for index in range(len(doctors)):
+            self._output(f"  [{index + 1}] {doctors[index]} (preference: {doctors[index].preferred_shift_type})")
+        picked = self._reader.read_integer("Vyberte číslo lékaře (0 = zrušit)", 0, len(doctors), 0)
+        if picked == 0:
+            return
+        selected_doctor = doctors[picked - 1]
+        sub_action = self._reader.read_choice(
+            f"Operace pro lékaře {selected_doctor.name}",
+            ("UPRAVIT", "ODEBRAT"),
+            "UPRAVIT",
+        )
+        if sub_action == "UPRAVIT":
+            new_qualifications = self._reader.read_comma_separated_strings(
+                f"Nové atestace pro {selected_doctor.name}"
+            )
+            new_preference = self._reader.read_choice(
+                f"Nová preference směn pro {selected_doctor.name}",
+                ALLOWED_SHIFT_PREFERENCES,
+                selected_doctor.preferred_shift_type,
+            )
+            doctors[picked - 1] = Doctor(selected_doctor.name, new_qualifications, new_preference)
+            self._rebuild_scenario_with(doctors=doctors)
+            self._output(f"Údaje lékaře {selected_doctor.name} byly aktualizovány.")
+            return
+
+        if len(doctors) <= 1:
+            self._output("Chyba: Ve scénáři musí zůstat alespoň jeden lékař.")
+            return
+
+        remaining_doctors = [doctor for doctor in doctors if doctor.name != selected_doctor.name]
+        remaining_rules = [
+            rule for rule in self._scenario.rules
+            if not self._rule_references_doctor(rule, selected_doctor.name)
+        ]
+        try:
+            self._rebuild_scenario_with(doctors=remaining_doctors, rules=remaining_rules)
+            self._output(f"Lékař {selected_doctor.name} (včetně navázaných pravidel) byl odebrán.")
+        except ValueError as error:
+            self._output(f"Nelze odebrat lékaře kvůli kapacitě směn: {error}")
+
+    @staticmethod
+    def _rule_references_doctor(rule, doctor_name: str) -> bool:
+        """
+        Zjistí, zda pravidlo přímo odkazuje na zadané jméno lékaře.
+
+        :param rule: Instance pravidla.
+        :param doctor_name: Jméno kontrolovaného lékaře.
+        :return: True, pokud pravidlo lékaře zmiňuje, jinak False.
+        """
+        definition = rule.to_dictionary()
+        if definition.get("doctor_name") == doctor_name:
+            return True
+        if definition.get("primary_doctor") == doctor_name:
+            return True
+        if doctor_name in definition.get("related_doctors", []):
+            return True
+        return False
+
+    def _wizard_manage_slot_overrides(self):
+        """Umožní nastavit nebo vymazat mimořádný počet lékařů a atestace pro konkrétní den a směnu."""
+        mode = self._reader.read_choice("Správa denních výjimek směn", ("PRIDAT", "VYMAZAT_VSE"), "PRIDAT")
+        if mode == "VYMAZAT_VSE":
+            self._rebuild_scenario_with(slot_overrides=[])
+            self._output("Všechny mimořádné denní výjimky směn byly odstraněny.")
+            return
+
+        day_number = self._reader.read_integer("Číslo dne pro mimořádnou změnu", 1, self._scenario.total_days, 1)
+        shift_type = self._reader.read_choice("Typ směny", (SHIFT_DAY, SHIFT_NIGHT), SHIFT_DAY)
+        required_count = self._reader.read_integer(
+            "Mimořádný požadovaný počet lékařů na této směně",
+            0,
+            len(self._scenario.doctors),
+            1,
+        )
+        qualifications = self._read_qualifications_map("tuto mimořádnou směnu", required_count)
+
+        existing = [
+            item for item in self._scenario.slot_overrides
+            if not (item["day_index"] == day_number - 1 and item["shift_type"] == shift_type)
+        ]
+        existing.append({
+            "day_index": day_number - 1,
+            "shift_type": shift_type,
+            "required_doctors_count": required_count,
+            "required_qualifications": qualifications,
+        })
+        self._rebuild_scenario_with(slot_overrides=existing)
+        self._output(f"Mimořádná kapacita pro den {day_number} ({shift_type}) byla uložena.")
 
     def _handle_show_activity_log(self):
         """Vypíše poslední záznamy z crash-safe souboru logu činnosti vláken a procesů."""

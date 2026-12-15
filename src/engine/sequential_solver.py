@@ -1,9 +1,17 @@
 """Modul implementující backtracking řešič rozpisů směn s ořezáváním stavového prostoru."""
 
 from src.engine.combinations import generate_combinations
+from src.model.doctor import SHIFT_ANY
 from src.model.hospital_scenario import HospitalScenario
 from src.model.schedule import Schedule
-from src.rules.rules import RULE_MAX_ONE_PER_DAY
+from src.rules.rules import (
+    CONSECUTIVE_WORKING_DAYS,
+    RULE_MAX_CONSECUTIVE,
+    RULE_MAX_ONE_PER_DAY,
+    RULE_REST_AFTER_NIGHT,
+    RULE_SHIFT_COUNT_LIMIT,
+    SCOPE_TOTAL,
+)
 
 
 class SequentialSolver:
@@ -100,7 +108,139 @@ class SequentialSolver:
                         f"různých lékařů na denní a noční směnu, k dispozici pouze {len(available_union)}.",
                     )
 
-        return True, "Předběžná kontrola kapacity a atestací proběhla úspěšně."
+        conflict_found, conflict_message = self._check_minimum_shift_conflicts()
+        if conflict_found:
+            return False, conflict_message
+
+        return True, "Předběžná kontrola kapacity, atestací a souladu pravidel proběhla úspěšně."
+
+    def _check_minimum_shift_conflicts(self) -> tuple:
+        """
+        Zkontroluje, zda požadovaná minima směn nejsou ve přímém sporu s dostupností lékařů.
+
+        :return: Dvojice (nalezen_konflikt: bool, popis_konfliktu: str).
+        """
+        one_per_day = self._has_global_max_one_per_day_rule()
+        for rule in self._rules:
+            definition = rule.to_dictionary()
+            if definition.get("type") != RULE_SHIFT_COUNT_LIMIT:
+                continue
+            min_required = definition.get("min_shifts", 0)
+            if min_required <= 0:
+                continue
+            target_name = definition.get("doctor_name")
+            scope = definition.get("scope", SCOPE_TOTAL)
+            shift_filter = definition.get("shift_type", SHIFT_ANY)
+            doctor_indices = (
+                [self._scenario.get_doctor_index(target_name)]
+                if target_name is not None
+                else list(range(len(self._doctors)))
+            )
+            windows = self._build_day_windows(scope)
+            for start_day, end_day in windows:
+                for doctor_index in doctor_indices:
+                    possible = self._count_possible_shifts(
+                        doctor_index, start_day, end_day, shift_filter, one_per_day
+                    )
+                    if possible < min_required:
+                        doctor_label = self._doctors[doctor_index].name
+                        return (
+                            True,
+                            f"Konflikt pravidel pro lékaře {doctor_label} (dny {start_day + 1}..{end_day + 1}): "
+                            f"požadováno minimálně {min_required} směn, ale dostupných je nejvýše {possible}.",
+                        )
+        return False, ""
+
+    def _build_day_windows(self, scope: str) -> list:
+        """
+        Sestaví seznam intervalů dnů (od, do včetně) pro kontrolu celkových nebo týdenních limitů.
+
+        :param scope: Rozsah pravidla (TOTAL nebo PER_WEEK).
+        :return: Seznam dvojic (start_day, end_day).
+        """
+        if scope == SCOPE_TOTAL:
+            return [(0, self._scenario.total_days - 1)]
+        windows = []
+        cursor = 0
+        while cursor < self._scenario.total_days:
+            windows.append((cursor, min(cursor + 6, self._scenario.total_days - 1)))
+            cursor += 7
+        return windows
+
+    def _count_possible_shifts(
+        self,
+        doctor_index: int,
+        start_day: int,
+        end_day: int,
+        shift_filter: str,
+        one_per_day: bool,
+    ) -> int:
+        """
+        Spočítá horní odhad počtu směn, které může lékař v zadaném intervalu dnů reálně odsloužit.
+
+        :param doctor_index: Index lékaře.
+        :param start_day: Počáteční den intervalu.
+        :param end_day: Koncový den intervalu.
+        :param shift_filter: Sledovaný typ směny (ANY, DAY nebo NIGHT).
+        :param one_per_day: Příznak globálního zákazu dvou směn v jednom dni.
+        :return: Maximální dosažitelný počet směn.
+        """
+        possible_count = 0
+        for day_index in range(start_day, end_day + 1):
+            day_matches = 0
+            for offset in (0, 1):
+                slot_index = day_index * 2 + offset
+                slot = self._slots[slot_index]
+                if slot.required_doctors_count <= 0:
+                    continue
+                if shift_filter != SHIFT_ANY and slot.shift_type != shift_filter:
+                    continue
+                if doctor_index in self._allowed_doctors_per_slot[slot_index]:
+                    day_matches += 1
+            if one_per_day and day_matches > 1:
+                day_matches = 1
+            possible_count += day_matches
+        return possible_count
+
+    def check_ethical_warnings(self) -> list:
+        """
+        Analyzuje pravidla scénáře a vrátí seznam upozornění na chybějící etická či zdravotní omezení.
+
+        :return: Seznam textových varování (prázdný seznam, pokud jsou všechna doporučení pokryta).
+        """
+        warnings = []
+        if not self._has_global_max_one_per_day_rule():
+            warnings.append(
+                "Etické upozornění: Scénář neobsahuje globální zákaz dvou směn v jednom dni "
+                "(lékař by mohl sloužit 24 hodin nepřetržitě)."
+            )
+
+        has_global_night_rest = False
+        has_weekly_rest_cap = False
+        for rule in self._rules:
+            definition = rule.to_dictionary()
+            rule_type = definition.get("type")
+            if rule_type == RULE_REST_AFTER_NIGHT and definition.get("doctor_name") is None:
+                has_global_night_rest = True
+            if (
+                rule_type == RULE_MAX_CONSECUTIVE
+                and definition.get("doctor_name") is None
+                and definition.get("mode") == CONSECUTIVE_WORKING_DAYS
+                and definition.get("max_consecutive", 999) <= 6
+            ):
+                has_weekly_rest_cap = True
+
+        if self._scenario.total_days >= 2 and not has_global_night_rest:
+            warnings.append(
+                "Etické upozornění: Chybí globální povinný odpočinek po noční směně "
+                "(lékař může po noční směně ihned nastoupit na denní směnu)."
+            )
+        if self._scenario.total_days >= 7 and not has_weekly_rest_cap:
+            warnings.append(
+                "Etické upozornění: Pro sedmidenní a delší období není omezen globální maximální počet "
+                "pracovních dnů v řadě na nejvýše 6."
+            )
+        return warnings
 
     def _order_candidates_for_slot(self, slot_index: int, shift_counts: list) -> list:
         """

@@ -83,6 +83,16 @@ class ParallelCoordinator:
         """
         return self._activity_logger
 
+    @property
+    def scenario(self):
+        """
+        Vrátí snímek scénáře nemocnice příslušející k aktuálnímu nebo poslednímu výpočtu.
+
+        :return: Instance HospitalScenario nebo None.
+        """
+        with self._state_lock:
+            return self._scenario
+
     def configure(
         self,
         scenario: HospitalScenario,
