@@ -155,6 +155,95 @@ class TestStorageAndUI(unittest.TestCase):
         self.assertIn("VO1", joined_output)
         self.assertIn("korektně ukončena", joined_output)
 
+    def test_input_reader_extended_methods(self):
+        """Ověří zbývající validační metody InputReaderu pro texty, desetinná čísla a seznamy."""
+        entries = iter(["", "Chirurgie", "volitelny", "abc", "-2", "3,5", "9", "1, 3, 5"])
+        logs = []
+        reader = InputReader(
+            input_function=lambda unused_prompt: next(entries),
+            output_function=lambda message: logs.append(message),
+        )
+        self.assertEqual(reader.read_non_empty_text("Název"), "Chirurgie")
+        self.assertEqual(reader.read_optional_text("Poznámka"), "volitelny")
+        self.assertAlmostEqual(reader.read_positive_float("Timeout"), 3.5)
+        self.assertEqual(reader.read_integer_list("Dny", 1, 7), [1, 3, 5])
+        self.assertGreaterEqual(len(logs), 4)
+
+    def test_console_controller_wizard_calculation_export_and_logs(self):
+        """Ověří v ConsoleControlleru tvorbu scénáře, přidání pravidel, výpočet, export i čtení logu."""
+        scenario = ConfigLoader.load_scenario(os.path.join("config", "vo1_simple.json"))
+        settings_file = os.path.join(self.temp_dir, "ui_settings.json")
+        settings = ConfigLoader.load_app_settings(settings_file)
+        coordinator = ParallelCoordinator(log_directory=self.temp_dir)
+
+        saved_json_name = "test_ui_saved.json"
+        saved_json_path = os.path.join("config", saved_json_name)
+        exported_base = "test_ui_export"
+        exported_txt = os.path.join("output", exported_base + ".txt")
+
+        try:
+            commands = iter([
+                "10",
+                "2", "Test Nemocnice", "2", "0", "2",
+                "Adam", "chirurgie", "ANY",
+                "Barbora", "", "NIGHT",
+                "1", "1", "1", "1", "n", "n", "a",
+                "3", "Cyril", "", "DAY",
+                "4", "2", "0", "1", "1", "1", "1", "n", "n",
+                "5", "2", "0",
+                "5", "3", "0", "WORKING_DAYS", "2",
+                "5", "4", "3", "2", "", "DAY", "1", "2",
+                "5", "5", "1", "TOTAL", "ANY", "1", "a", "3",
+                "5", "6", "1", "FORBIDDEN_TOGETHER", "2", "n", "",
+                "6", "5",
+                "0",
+                "9", "3", saved_json_name,
+                "9", "2", saved_json_path,
+                "1",
+                "0",
+            ])
+            outputs = []
+            reader = InputReader(
+                input_function=lambda unused_prompt: next(commands),
+                output_function=lambda message: outputs.append(message),
+            )
+            controller = ConsoleController(
+                coordinator=coordinator,
+                initial_scenario=scenario,
+                settings=settings,
+                reader=reader,
+                output_function=lambda message: outputs.append(message),
+            )
+            controller.run_interactive_loop()
+            coordinator.wait_until_finished(timeout=10.0)
+
+            follow_up_commands = iter([
+                "2",
+                "7", "1", "a", "TXT", exported_base,
+                "11",
+                "0",
+            ])
+            follow_up_reader = InputReader(
+                input_function=lambda unused_prompt: next(follow_up_commands),
+                output_function=lambda message: outputs.append(message),
+            )
+            second_controller = ConsoleController(
+                coordinator=coordinator,
+                initial_scenario=ConfigLoader.load_scenario(saved_json_path),
+                settings=settings,
+                reader=follow_up_reader,
+                output_function=lambda message: outputs.append(message),
+            )
+            second_controller.run_interactive_loop()
+
+            self.assertTrue(os.path.isfile(saved_json_path))
+            self.assertTrue(os.path.isfile(exported_txt))
+        finally:
+            if os.path.isfile(saved_json_path):
+                os.remove(saved_json_path)
+            if os.path.isfile(exported_txt):
+                os.remove(exported_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

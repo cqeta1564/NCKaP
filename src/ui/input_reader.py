@@ -14,6 +14,15 @@ class InputReader:
         self._input_function = input_function
         self._output_function = output_function
 
+    def _read_raw_line(self, full_prompt: str) -> str:
+        """
+        Načte jeden řádek vstupu a odstraní případný znak BOM i okolní bílé znaky.
+
+        :param full_prompt: Kompletní text výzvy pro uživatele.
+        :return: Očištěný textový řetězec.
+        """
+        return self._input_function(full_prompt).lstrip("\ufeff").strip()
+
     def read_non_empty_text(self, prompt: str, default_value=None) -> str:
         """
         Opakovaně vyzývá uživatele, dokud nezadá neprázdný textový řetězec.
@@ -24,7 +33,7 @@ class InputReader:
         """
         while True:
             suffix = f" [{default_value}]: " if default_value is not None else ": "
-            raw_value = self._input_function(prompt + suffix).strip()
+            raw_value = self._read_raw_line(prompt + suffix)
             if len(raw_value) == 0 and default_value is not None:
                 return str(default_value).strip()
             if len(raw_value) > 0:
@@ -38,7 +47,7 @@ class InputReader:
         :param prompt: Výzva zobrazená uživateli.
         :return: Očištěný řetězec (případně prázdný).
         """
-        return self._input_function(prompt + ": ").strip()
+        return self._read_raw_line(prompt + ": ")
 
     def read_integer(
         self,
@@ -58,7 +67,7 @@ class InputReader:
         """
         while True:
             suffix = f" [{default_value}]: " if default_value is not None else ": "
-            raw_value = self._input_function(prompt + suffix).strip()
+            raw_value = self._read_raw_line(prompt + suffix)
             if len(raw_value) == 0 and default_value is not None:
                 return int(default_value)
             try:
@@ -83,7 +92,7 @@ class InputReader:
         """
         while True:
             suffix = f" [{default_value}]: " if default_value is not None else ": "
-            raw_value = self._input_function(prompt + suffix).strip().replace(",", ".")
+            raw_value = self._read_raw_line(prompt + suffix).replace(",", ".")
             if len(raw_value) == 0 and default_value is not None:
                 return float(default_value)
             try:
@@ -107,7 +116,7 @@ class InputReader:
         options_hint = "/".join(allowed_options)
         while True:
             default_hint = f" [{default_value}]" if default_value is not None else ""
-            raw_value = self._input_function(f"{prompt} ({options_hint}){default_hint}: ").strip().upper()
+            raw_value = self._read_raw_line(f"{prompt} ({options_hint}){default_hint}: ").upper()
             if len(raw_value) == 0 and default_value is not None:
                 return str(default_value).upper()
             if raw_value in allowed_options:
@@ -124,7 +133,7 @@ class InputReader:
         """
         default_label = "A/n" if default_yes else "a/N"
         while True:
-            raw_value = self._input_function(f"{prompt} ({default_label}): ").strip().lower()
+            raw_value = self._read_raw_line(f"{prompt} ({default_label}): ").lower()
             if len(raw_value) == 0:
                 return default_yes
             if raw_value in ("a", "ano", "y", "yes"):
@@ -140,7 +149,7 @@ class InputReader:
         :param prompt: Výzva zobrazená uživateli.
         :return: Seznam očištěných neprázdných řetězců.
         """
-        raw_line = self._input_function(prompt + " (oddělené čárkou, prázdné = nic): ").strip()
+        raw_line = self._read_raw_line(prompt + " (oddělené čárkou, prázdné = nic): ")
         if len(raw_line) == 0:
             return []
         items = []
@@ -160,9 +169,9 @@ class InputReader:
         :return: Seznam celých čísel v rozsahu minimum_value až maximum_value.
         """
         while True:
-            raw_line = self._input_function(
+            raw_line = self._read_raw_line(
                 f"{prompt} ({minimum_value}..{maximum_value}, oddělené čárkou, prázdné = nic): "
-            ).strip()
+            )
             if len(raw_line) == 0:
                 return []
             try:

@@ -307,7 +307,7 @@ class ParallelCoordinator:
 
     def _supervise_execution(self):
         """Vlákno na pozadí odebírající výsledky z fronty, hlídající TIMEOUT a uklízející procesy."""
-        timed_out = False
+        timeout_expired = False
         stopped_by_user = False
 
         while True:
@@ -321,11 +321,11 @@ class ParallelCoordinator:
 
             if (
                 self._mode == MODE_TIMEOUT
-                and not timed_out
+                and not timeout_expired
                 and current_status == STATUS_RUNNING
                 and elapsed >= self._timeout_seconds
             ):
-                timed_out = True
+                timeout_expired = True
                 self._activity_logger.log_event(
                     "SupervisorThread",
                     "TIMEOUT_REACHED",
@@ -360,7 +360,7 @@ class ParallelCoordinator:
 
             if self._status == STATUS_STOPPED or stopped_by_user:
                 self._status = STATUS_STOPPED
-            elif timed_out:
+            elif timeout_expired:
                 self._status = STATUS_TIMEOUT
             else:
                 self._status = STATUS_COMPLETED
