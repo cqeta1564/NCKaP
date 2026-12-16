@@ -14,6 +14,7 @@ from src.rules.rules import MaxOneShiftPerDayRule
 from src.storage.config_loader import ConfigLoader
 from src.storage.instance_lock import InstanceLock
 from src.ui.console_controller import ConsoleController
+from src.ui.input_reader import InputReader
 
 
 def parse_command_line_arguments(arguments: list) -> tuple:
@@ -54,16 +55,35 @@ def load_initial_scenario(scenario_path: str) -> HospitalScenario:
     )
 
 
-def main():
-    """Zajistí zámek jediné instance, načte konfiguraci a spustí interaktivní konzolové rozhraní."""
-    os.chdir(PROJECT_ROOT)
-    force_unlock, custom_scenario_path = parse_command_line_arguments(sys.argv[1:])
+def run_application(
+    arguments=None,
+    lock_file_path=None,
+    input_function=input,
+    output_function=print,
+) -> int:
+    """
+    Zajistí zámek jediné instance, načte konfiguraci a spustí interaktivní konzolové rozhraní.
 
-    instance_lock = InstanceLock(os.path.join(PROJECT_ROOT, "lock.dat"))
+    :param arguments: Seznam argumentů příkazové řádky nebo None pro sys.argv[1:].
+    :param lock_file_path: Vlastní cesta k binárnímu zámku nebo None pro výchozí lock.dat.
+    :param input_function: Funkce pro načítání vstupu z klávesnice.
+    :param output_function: Funkce pro výpis textu uživateli.
+    :return: Návratový kód aplikace (0 při úspěchu, 1 při zablokování zámkem).
+    """
+    os.chdir(PROJECT_ROOT)
+    cli_arguments = sys.argv[1:] if arguments is None else arguments
+    force_unlock, custom_scenario_path = parse_command_line_arguments(cli_arguments)
+
+    resolved_lock_path = (
+        lock_file_path if lock_file_path is not None else os.path.join(PROJECT_ROOT, "lock.dat")
+    )
+    instance_lock = InstanceLock(resolved_lock_path)
     if not instance_lock.acquire(force_unlock=force_unlock):
-        print("Chyba: Jiná instance aplikace již na tomto počítači běží (soubor lock.dat je uzamčen).")
-        print("Pokud předchozí běh skončil pádem operačního systému, spusťte program s přepínačem --unlock.")
-        sys.exit(1)
+        output_function("Chyba: Jiná instance aplikace již na tomto počítači běží (soubor lock.dat je uzamčen).")
+        output_function(
+            "Pokud předchozí běh skončil pádem operačního systému, spusťte program s přepínačem --unlock."
+        )
+        return 1
 
     coordinator = ParallelCoordinator(log_directory=os.path.join(PROJECT_ROOT, "logs"))
     try:
@@ -73,17 +93,28 @@ def main():
             custom_scenario_path if custom_scenario_path is not None else settings["default_scenario"]
         )
         initial_scenario = load_initial_scenario(target_scenario_path)
+        reader = InputReader(input_function=input_function, output_function=output_function)
 
         controller = ConsoleController(
             coordinator=coordinator,
             initial_scenario=initial_scenario,
             settings=settings,
+            reader=reader,
+            output_function=output_function,
         )
         controller.run_interactive_loop()
+        return 0
     finally:
         if coordinator.is_active():
             coordinator.stop()
         instance_lock.release()
+
+
+def main():
+    """Hlavní spouštěcí funkce předávající návratový kód operačnímu systému."""
+    exit_code = run_application()
+    if exit_code != 0:
+        sys.exit(exit_code)
 
 
 if __name__ == "__main__":

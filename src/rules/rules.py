@@ -615,15 +615,19 @@ class ShiftCountLimitRule(SchedulingRuleInterface):
         window_start, window_end = self._window_slot_bounds(current_slot.day_index, scenario)
 
         if self._doctor_name is not None:
-            checked_doctors = [scenario.get_doctor_index(self._doctor_name)]
+            target_index = scenario.get_doctor_index(self._doctor_name)
+            if self._min_shifts == 0 and target_index not in assignments[slot_index]:
+                return True
+            checked_doctors = [target_index]
         else:
             checked_doctors = list(range(len(scenario.doctors)))
 
         remaining_matching_slots = 0
-        for future_slot_index in range(slot_index + 1, window_end + 1):
-            future_slot = scenario.get_slot(future_slot_index)
-            if future_slot.required_doctors_count > 0 and self._slot_matches_type(future_slot):
-                remaining_matching_slots += 1
+        if self._min_shifts > 0:
+            for future_slot_index in range(slot_index + 1, window_end + 1):
+                future_slot = scenario.get_slot(future_slot_index)
+                if future_slot.required_doctors_count > 0 and self._slot_matches_type(future_slot):
+                    remaining_matching_slots += 1
 
         for doctor_index in checked_doctors:
             assigned_count = 0

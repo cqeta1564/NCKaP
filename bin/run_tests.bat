@@ -3,8 +3,9 @@ chcp 65001 >nul
 set PYTHONIOENCODING=utf-8
 cd /d "%~dp0.."
 python -m unittest discover -s test -v
-if errorlevel 1 (
+set TEST_EXIT_CODE=%errorlevel%
+if /i not "%1"=="--no-pause" (
     echo.
-    echo Nektere testy selhaly.
-    exit /b 1
+    pause
 )
+exit /b %TEST_EXIT_CODE%

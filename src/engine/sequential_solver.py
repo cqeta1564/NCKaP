@@ -6,6 +6,7 @@ from src.model.hospital_scenario import HospitalScenario
 from src.model.schedule import Schedule
 from src.rules.rules import (
     CONSECUTIVE_WORKING_DAYS,
+    RULE_DOCTOR_AVAILABILITY,
     RULE_MAX_CONSECUTIVE,
     RULE_MAX_ONE_PER_DAY,
     RULE_REST_AFTER_NIGHT,
@@ -27,6 +28,13 @@ class SequentialSolver:
         self._doctors = scenario.doctors
         self._slots = scenario.shift_slots
         self._rules = scenario.rules
+        self._dynamic_rules = [
+            rule for rule in self._rules
+            if rule.to_dictionary().get("type") != RULE_DOCTOR_AVAILABILITY
+        ]
+        self._has_preferences = any(
+            doctor.preferred_shift_type != SHIFT_ANY for doctor in self._doctors
+        )
         self._allowed_doctors_per_slot = self._precompute_allowed_doctors()
 
     def _precompute_allowed_doctors(self) -> list:
@@ -250,8 +258,10 @@ class SequentialSolver:
         :param shift_counts: Počty dosud přiřazených směn jednotlivým lékařům.
         :return: Seřazený seznam indexů kandidátních lékařů.
         """
-        slot = self._slots[slot_index]
         candidates = self._allowed_doctors_per_slot[slot_index]
+        if not self._has_preferences and self._slots[slot_index].required_doctors_count == 1:
+            return candidates
+        slot = self._slots[slot_index]
         return sorted(
             candidates,
             key=lambda doctor_index: (
@@ -263,7 +273,7 @@ class SequentialSolver:
 
     def _is_slot_assignment_valid(self, assignments: list, slot_index: int) -> bool:
         """
-        Ověří kvalifikační požadavky směny i všechna pravidla pro právě přidané obsazení směny.
+        Ověří kvalifikační požadavky směny i všechna dynamická pravidla pro obsazení směny.
 
         :param assignments: Dosud sestavená část rozpisu až po slot_index.
         :param slot_index: Index právě obsazené směny.
@@ -274,7 +284,7 @@ class SequentialSolver:
             assigned_objects = [self._doctors[index] for index in assignments[slot_index]]
             if not slot.are_qualifications_satisfied(assigned_objects):
                 return False
-        for rule in self._rules:
+        for rule in self._dynamic_rules:
             if not rule.is_partial_valid(assignments, slot_index, self._scenario):
                 return False
         return True
@@ -399,8 +409,7 @@ class SequentialSolver:
                         shift_counts[doctor_index] += 1
 
                     if slot_index + 1 == total_slots:
-                        if self._is_full_schedule_valid(assignments):
-                            on_solution(assignments)
+                        on_solution(assignments)
                     else:
                         backtrack(slot_index + 1)
 

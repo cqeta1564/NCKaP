@@ -7,7 +7,7 @@ import unittest
 
 from src.engine.parallel_coordinator import ParallelCoordinator
 from src.engine.sequential_solver import SequentialSolver
-from src.main import parse_command_line_arguments
+from src.main import load_initial_scenario, parse_command_line_arguments, run_application
 from src.model.schedule import Schedule
 from src.storage.config_loader import ConfigLoader
 from src.storage.instance_lock import InstanceLock
@@ -285,6 +285,34 @@ class TestStorageAndUI(unittest.TestCase):
         finally:
             with open(app_settings_file, "w", encoding="utf-8") as restored_file:
                 restored_file.write(original_raw_content)
+
+    def test_main_run_application_locking_fallback_and_watch(self):
+        """Ověří funkci run_application v main.py včetně zámku instance, záložního scénáře a volby 12."""
+        fallback = load_initial_scenario(os.path.join(self.temp_dir, "missing_scenario.json"))
+        self.assertEqual(fallback.hospital_name, "Výchozí oddělení")
+
+        custom_lock_file = os.path.join(self.temp_dir, "app_main_lock.dat")
+        blocker = InstanceLock(custom_lock_file)
+        self.assertTrue(blocker.acquire())
+        blocked_messages = []
+        blocked_code = run_application(
+            arguments=[],
+            lock_file_path=custom_lock_file,
+            output_function=lambda text: blocked_messages.append(text),
+        )
+        self.assertEqual(blocked_code, 1)
+        blocker.release()
+
+        session_commands = iter(["1", "12", "0"])
+        session_outputs = []
+        ok_code = run_application(
+            arguments=["--unlock", "--config", os.path.join("config", "vo1_simple.json")],
+            lock_file_path=custom_lock_file,
+            input_function=lambda unused_prompt: next(session_commands),
+            output_function=lambda text: session_outputs.append(text),
+        )
+        self.assertEqual(ok_code, 0)
+        self.assertIn("dokončen", "\n".join(session_outputs))
 
 
 if __name__ == "__main__":

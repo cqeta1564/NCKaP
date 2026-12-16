@@ -57,8 +57,9 @@ Po spuštění aplikace **automaticky nezahajuje žádný výpočet**. Po celou 
 | `7` | **Výsledky a export** | Zobrazí přehledný kalendář směn po dnech i souhrn služeb jednotlivých lékařů a umožní export do `TXT`, `CSV` nebo `JSON` ve složce `output/`. |
 | `8` | **Nastavení běhu** | Volba počtu procesů a jednoho ze 3 režimů: **BEZ OMEZENÍ** (`UNLIMITED`), **LIMIT N** (`LIMIT`) nebo **TIMEOUT X** (`TIMEOUT`). |
 | `9` | **JSON soubory** | Rychlé načtení libovolného scénáře ze složky `config/` nebo uložení aktuálně rozpracovaného scénáře do JSON. |
-| `10` | **Editor scénáře** | Interaktivní průvodce pro vytvoření nové nemocnice, přidání lékařů, úpravu kapacit/atestací směn a přidávání či odebírání pravidel přímo v konzoli. |
+| `10` | **Editor scénáře** | Interaktivní průvodce pro vytvoření nové nemocnice, přidání/úpravu/odebrání lékařů, úpravu kapacit/atestací či denních výjimek směn a přidávání či odebírání pravidel přímo v konzoli (i během probíhajícího výpočtu). |
 | `11` | **LOG činnosti** | Zobrazí poslední záznamy z crash-safe logu procesů a vláken (`logs/activity_*.log`). |
+| `12` | **Živé sledování** | Průběžně vypisuje postup běžícího výpočtu každých 0,5 s až do dokončení (`Ctrl+C` vrátí zpět do menu bez přerušení výpočtu). |
 | `0` | **EXIT** | Bezodkladně ukončí všechny výpočetní procesy i vlákna, uvolní zámek `lock.dat` a ukončí aplikaci. |
 
 ---

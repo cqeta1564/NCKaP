@@ -17,6 +17,10 @@ def generate_combinations(items: list, selection_count: int):
     if selection_count == 0:
         yield ()
         return
+    if selection_count == 1:
+        for single_item in items:
+            yield (single_item,)
+        return
 
     yield from _combine_recursive(items, selection_count, 0, [])
 

@@ -96,6 +96,8 @@ class WorkerProcess(multiprocessing.Process):
         self._worker_found_schedules = worker_found_schedules
         self._worker_pids = worker_pids
         self._activity_logger = activity_logger
+        self._storage_is_full = False
+        self._pending_solutions = 0
 
     def _log(self, event_type: str, detail: str):
         """
@@ -107,9 +109,20 @@ class WorkerProcess(multiprocessing.Process):
         if self._activity_logger is not None:
             self._activity_logger.log_event(self._actor_label, event_type, detail)
 
+    def _flush_pending_solutions(self):
+        """Zapíše lokálně nastřádaný počet řešení do sdílených čítačů pod jedním zámkem."""
+        if self._pending_solutions <= 0:
+            return
+        delta = self._pending_solutions
+        self._pending_solutions = 0
+        with self._found_count.get_lock():
+            self._found_count.value += delta
+        self._worker_found_schedules[self._worker_index] += delta
+
     def _wait_if_paused(self):
         """Pozastaví proces na synchronizačním primitivu Event bez spotřeby CPU, je-li aktivní pauza."""
         if not self._run_event.is_set() and not self._stop_event.is_set():
+            self._flush_pending_solutions()
             self._worker_states[self._worker_index] = WORKER_PAUSED
             self._log("PAUSED", "Proces pozastaven a čeká na signál RESUME.")
             self._run_event.wait()
@@ -123,6 +136,12 @@ class WorkerProcess(multiprocessing.Process):
 
         :param valid_assignments: Kompletní platné přiřazení lékařů na všechny směny.
         """
+        if self._mode != MODE_LIMIT and self._storage_is_full:
+            self._pending_solutions += 1
+            if self._pending_solutions >= TELEMETRY_FLUSH_INTERVAL:
+                self._flush_pending_solutions()
+            return
+
         should_enqueue = False
         with self._found_count.get_lock():
             if self._mode == MODE_LIMIT and self._found_count.value >= self._limit_count:
@@ -133,6 +152,10 @@ class WorkerProcess(multiprocessing.Process):
             if self._stored_count.value < self._max_stored_schedules:
                 self._stored_count.value += 1
                 should_enqueue = True
+                if self._stored_count.value >= self._max_stored_schedules:
+                    self._storage_is_full = True
+            else:
+                self._storage_is_full = True
             if self._mode == MODE_LIMIT and new_total >= self._limit_count:
                 self._stop_event.set()
 
@@ -171,6 +194,7 @@ class WorkerProcess(multiprocessing.Process):
             self._log("PROCESS_ERROR", f"Neočekávaná chyba procesu: {error}")
             raise
         finally:
+            self._flush_pending_solutions()
             self._worker_current_task[self._worker_index] = -1
             self._worker_states[self._worker_index] = WORKER_FINISHED
             self._log(
@@ -225,6 +249,7 @@ class WorkerProcess(multiprocessing.Process):
         if pending_nodes[0] > 0:
             self._worker_visited_nodes[self._worker_index] += pending_nodes[0]
             pending_nodes[0] = 0
+        self._flush_pending_solutions()
 
         if not self._stop_event.is_set():
             with self._completed_tasks_count.get_lock():

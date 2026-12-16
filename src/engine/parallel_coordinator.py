@@ -265,14 +265,14 @@ class ParallelCoordinator:
         self._run_event.set()
         self._stop_event = multiprocessing.Event()
 
-        self._found_count = multiprocessing.Value("i", 0)
+        self._found_count = multiprocessing.Value("q", 0)
         self._stored_count = multiprocessing.Value("i", 0)
         self._completed_tasks_count = multiprocessing.Value("i", 0)
 
         self._worker_states = multiprocessing.Array("i", [WORKER_IDLE] * self._worker_count)
         self._worker_current_task = multiprocessing.Array("i", [-1] * self._worker_count)
         self._worker_visited_nodes = multiprocessing.Array("q", [0] * self._worker_count)
-        self._worker_found_schedules = multiprocessing.Array("i", [0] * self._worker_count)
+        self._worker_found_schedules = multiprocessing.Array("q", [0] * self._worker_count)
         self._worker_pids = multiprocessing.Array("i", [0] * self._worker_count)
 
         for task_index in range(len(prefixes)):

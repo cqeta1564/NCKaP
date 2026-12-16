@@ -67,7 +67,7 @@ class ConsoleController:
         while True:
             self._print_main_menu()
             try:
-                choice = self._reader.read_integer("Zvolte akci", 0, 11)
+                choice = self._reader.read_integer("Zvolte akci", 0, 12)
             except (EOFError, KeyboardInterrupt):
                 self._output("\nZachycen požadavek na ukončení z klávesnice. Ukončuji procesy...")
                 self._coordinator.stop()
@@ -100,6 +100,7 @@ class ConsoleController:
         self._output(" [9] Načíst nebo uložit scénář ze souboru JSON")
         self._output("[10] Interaktivní editor scénáře, lékařů a pravidel")
         self._output("[11] Zobrazit crash-safe záznam činnosti procesů a vláken (LOG)")
+        self._output("[12] Sledovat živý průběh výpočtu až do dokončení (Ctrl+C = zpět do menu)")
         self._output(" [0] Bezodkladně ukončit aplikaci i všechny procesy (EXIT)")
 
     def _format_mode_summary(self) -> str:
@@ -119,7 +120,7 @@ class ConsoleController:
         """
         Zavolá obslužnou metodu odpovídající zvolené položce hlavního menu.
 
-        :param choice: Číslo zvolené akce (1 až 11).
+        :param choice: Číslo zvolené akce (1 až 12).
         """
         handlers = {
             1: self._handle_start,
@@ -133,6 +134,7 @@ class ConsoleController:
             9: self._handle_json_files_menu,
             10: self._handle_scenario_editor_menu,
             11: self._handle_show_activity_log,
+            12: self._handle_watch_until_finished,
         }
         handlers[choice]()
 
@@ -856,3 +858,29 @@ class ConsoleController:
         tail_lines = all_lines[-25:] if len(all_lines) > 25 else all_lines
         for line in tail_lines:
             self._output("  " + line)
+
+    def _handle_watch_until_finished(self):
+        """Průběžně vypisuje postup běžícího výpočtu až do jeho dokončení nebo stisku Ctrl+C."""
+        if not self._coordinator.is_active():
+            self._output("Žádný aktivní výpočet momentálně neběží.")
+            self._handle_status()
+            return
+
+        self._output("Sleduji průběh výpočtu (stiskem Ctrl+C se vrátíte do menu bez zastavení výpočtu)...")
+        try:
+            while not self._coordinator.wait_until_finished(timeout=0.5):
+                snapshot = self._coordinator.get_status()
+                self._output(
+                    f"  [{snapshot['elapsed_seconds']:6.2f} s] Stav: {snapshot['status']} | "
+                    f"Úlohy: {snapshot['completed_tasks']}/{snapshot['total_tasks']} | "
+                    f"Uzly: {snapshot['total_visited_nodes']} | Nalezeno: {snapshot['found_count']}"
+                )
+                if snapshot["status"] == "PAUSED":
+                    self._output("Výpočet je pozastaven. Vracím řízení do hlavního menu.")
+                    return
+        except KeyboardInterrupt:
+            self._output("\nSledování přerušeno, výpočet pokračuje na pozadí.")
+            return
+
+        self._output("Výpočet byl dokončen.")
+        self._handle_status()
