@@ -7,6 +7,7 @@ from src.engine.worker_process import ALLOWED_EXECUTION_MODES, MODE_UNLIMITED
 from src.model.doctor import Doctor
 from src.model.hospital_scenario import HospitalScenario
 from src.rules.rule_factory import RuleFactory
+from src.storage.activity_logger import ensure_directory
 
 
 class ConfigLoader:
@@ -14,57 +15,33 @@ class ConfigLoader:
 
     @staticmethod
     def load_scenario(file_path: str) -> HospitalScenario:
-        """
-        Načte a zvaliduje kompletní scénář nemocnice včetně pravidel z JSON souboru.
-
-        :param file_path: Cesta k JSON souboru scénáře.
-        :return: Plně sestavená instance HospitalScenario.
-        """
+        """Načte a zvaliduje scénář nemocnice včetně pravidel z JSON souboru."""
         if not os.path.isfile(file_path):
             raise FileNotFoundError(f"Konfigurační soubor scénáře nebyl nalezen: {file_path}")
-
         with open(file_path, "r", encoding="utf-8") as config_file:
-            raw_data = json.load(config_file)
-
-        return ConfigLoader.scenario_from_dictionary(raw_data)
+            return ConfigLoader.scenario_from_dictionary(json.load(config_file))
 
     @staticmethod
     def save_scenario(scenario: HospitalScenario, file_path: str):
-        """
-        Uloží scénář nemocnice včetně lékařů, kapacit směn a pravidel do čitelného JSON souboru.
-
-        :param scenario: Instance HospitalScenario k uložení.
-        :param file_path: Cílová cesta JSON souboru.
-        """
-        parent_directory = os.path.dirname(os.path.abspath(file_path))
-        ConfigLoader._ensure_directory(parent_directory)
-
-        payload = ConfigLoader.scenario_to_dictionary(scenario)
+        """Uloží scénář nemocnice do čitelného JSON souboru."""
+        ensure_directory(os.path.dirname(os.path.abspath(file_path)))
         with open(file_path, "w", encoding="utf-8") as config_file:
-            json.dump(payload, config_file, indent=2, ensure_ascii=False)
+            json.dump(ConfigLoader.scenario_to_dictionary(scenario), config_file, indent=2, ensure_ascii=False)
             config_file.flush()
 
     @staticmethod
     def scenario_from_dictionary(data: dict) -> HospitalScenario:
-        """
-        Sestaví instanci HospitalScenario ze zvalidovaného konfiguračního slovníku.
-
-        :param data: Slovník načtený z JSON konfigurace.
-        :return: Instance HospitalScenario.
-        """
+        """Sestaví instanci HospitalScenario ze slovníku načteného z JSON."""
         if type(data) is not dict:
             raise ValueError("Kořen JSON scénáře musí být objekt (slovník).")
         for required_key in ("hospital_name", "total_days", "doctors"):
             if required_key not in data:
                 raise ValueError(f"Ve scénáři chybí povinná položka '{required_key}'.")
 
-        doctors = [Doctor.from_dictionary(entry) for entry in data["doctors"]]
-        rules = RuleFactory.create_rules_list(data.get("rules", []))
-
         scenario = HospitalScenario(
             hospital_name=data["hospital_name"],
             total_days=data["total_days"],
-            doctors=doctors,
+            doctors=[Doctor.from_dictionary(entry) for entry in data["doctors"]],
             start_weekday=data.get("start_weekday", 0),
             weekday_day_doctors=data.get("weekday_day_doctors", 1),
             weekend_day_doctors=data.get("weekend_day_doctors", 1),
@@ -73,37 +50,25 @@ class ConfigLoader:
             day_qualifications=data.get("day_qualifications", {}),
             night_qualifications=data.get("night_qualifications", {}),
             slot_overrides=data.get("slot_overrides", []),
-            rules=rules,
+            rules=RuleFactory.create_rules_list(data.get("rules", [])),
         )
         ConfigLoader._validate_rule_doctor_references(scenario)
         return scenario
 
     @staticmethod
     def _validate_rule_doctor_references(scenario: HospitalScenario):
-        """
-        Ověří, že všechna jména lékařů uvedená v pravidlech skutečně existují v seznamu lékařů.
-
-        :param scenario: Sestavený scénář nemocnice.
-        """
+        """Ověří, že všechna jména lékařů použitá v pravidlech existují ve scénáři."""
         for rule in scenario.rules:
-            rule_dict = rule.to_dictionary()
-            single_doctor = rule_dict.get("doctor_name")
-            if single_doctor is not None:
-                scenario.get_doctor_index(single_doctor)
-            primary_doctor = rule_dict.get("primary_doctor")
-            if primary_doctor is not None:
-                scenario.get_doctor_index(primary_doctor)
-            for related_name in rule_dict.get("related_doctors", []):
+            rule_dictionary = rule.to_dictionary()
+            for key in ("doctor_name", "primary_doctor"):
+                if rule_dictionary.get(key) is not None:
+                    scenario.get_doctor_index(rule_dictionary[key])
+            for related_name in rule_dictionary.get("related_doctors", []):
                 scenario.get_doctor_index(related_name)
 
     @staticmethod
     def scenario_to_dictionary(scenario: HospitalScenario) -> dict:
-        """
-        Převede instanci HospitalScenario na slovník připravený k uložení do JSON.
-
-        :param scenario: Instance HospitalScenario.
-        :return: Slovník všech parametrů scénáře.
-        """
+        """Převede instanci HospitalScenario na slovník vhodný pro uložení do JSON."""
         return {
             "hospital_name": scenario.hospital_name,
             "total_days": scenario.total_days,
@@ -121,15 +86,9 @@ class ConfigLoader:
 
     @staticmethod
     def load_app_settings(file_path: str) -> dict:
-        """
-        Načte běhová nastavení aplikace z JSON souboru nebo vrátí bezpečné výchozí hodnoty.
-
-        :param file_path: Cesta k souboru app_settings.json.
-        :return: Slovník s nastavením počtu procesů, režimu, limitů a výchozího scénáře.
-        """
-        default_workers = max(1, min(4, os.cpu_count() or 2))
+        """Načte běhová nastavení aplikace z JSON souboru nebo vrátí bezpečné výchozí hodnoty."""
         defaults = {
-            "worker_count": default_workers,
+            "worker_count": max(1, min(4, os.cpu_count() or 2)),
             "mode": MODE_UNLIMITED,
             "limit_count": 10,
             "timeout_seconds": 15.0,
@@ -138,10 +97,8 @@ class ConfigLoader:
         }
         if not os.path.isfile(file_path):
             return defaults
-
         with open(file_path, "r", encoding="utf-8") as settings_file:
             loaded = json.load(settings_file)
-
         if type(loaded) is not dict:
             raise ValueError("Soubor nastavení aplikace musí obsahovat JSON objekt.")
 
@@ -149,55 +106,28 @@ class ConfigLoader:
         for key in defaults:
             if key in loaded:
                 merged[key] = loaded[key]
-
         if type(merged["worker_count"]) is not int or merged["worker_count"] < 1:
             raise ValueError("worker_count v nastavení musí být celé číslo alespoň 1.")
-        if str(merged["mode"]).strip().upper() not in ALLOWED_EXECUTION_MODES:
-            raise ValueError(f"Nepovolený režim v nastavení: {merged['mode']}.")
         merged["mode"] = str(merged["mode"]).strip().upper()
+        if merged["mode"] not in ALLOWED_EXECUTION_MODES:
+            raise ValueError(f"Nepovolený režim v nastavení: {merged['mode']}.")
         return merged
 
     @staticmethod
     def save_app_settings(settings: dict, file_path: str):
-        """
-        Uloží běhová nastavení aplikace do JSON souboru.
-
-        :param settings: Slovník s běhovým nastavením aplikace.
-        :param file_path: Cílová cesta souboru.
-        """
-        parent_directory = os.path.dirname(os.path.abspath(file_path))
-        ConfigLoader._ensure_directory(parent_directory)
+        """Uloží běhová nastavení aplikace do JSON souboru."""
+        ensure_directory(os.path.dirname(os.path.abspath(file_path)))
         with open(file_path, "w", encoding="utf-8") as settings_file:
             json.dump(settings, settings_file, indent=2, ensure_ascii=False)
             settings_file.flush()
 
     @staticmethod
     def list_scenario_files(config_directory: str = "config") -> list:
-        """
-        Vrátí seřazený seznam JSON souborů se scénáři ve složce config (mimo app_settings.json).
-
-        :param config_directory: Cesta ke konfigurační složce.
-        :return: Seznam cest k nalezeným JSON scénářům.
-        """
+        """Vrátí seřazený seznam JSON souborů scénářů ve složce config."""
         if not os.path.isdir(config_directory):
             return []
-        scenario_paths = []
-        for entry_name in sorted(os.listdir(config_directory)):
-            if entry_name.lower().endswith(".json") and entry_name.lower() != "app_settings.json":
-                scenario_paths.append(os.path.join(config_directory, entry_name))
-        return scenario_paths
-
-    @staticmethod
-    def _ensure_directory(directory_path: str):
-        """
-        Zajistí existenci cílové složky vytvořením přes os.mkdir.
-
-        :param directory_path: Cesta ke složce.
-        """
-        if len(directory_path) == 0 or os.path.isdir(directory_path):
-            return
-        parent = os.path.dirname(directory_path)
-        if len(parent) > 0 and parent != directory_path and not os.path.isdir(parent):
-            ConfigLoader._ensure_directory(parent)
-        if not os.path.isdir(directory_path):
-            os.mkdir(directory_path)
+        return [
+            os.path.join(config_directory, entry_name)
+            for entry_name in sorted(os.listdir(config_directory))
+            if entry_name.lower().endswith(".json") and entry_name.lower() != "app_settings.json"
+        ]

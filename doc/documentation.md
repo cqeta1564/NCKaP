@@ -10,7 +10,7 @@
 - **Název školy:** Střední průmyslová škola elektrotechnická, Praha 2, Ječná 30
 - **Předmět a charakter díla:** Školní projekt vypracovaný v rámci předmětu **Programové vybavení (PV)** ve 4. ročníku (školní rok 2026/2027)
 - **Datum vypracování:** 15. prosince 2026
-- **Verze dokumentace a aplikace:** `1.1.0`
+- **Verze dokumentace a aplikace:** `1.2.0`
 
 ---
 
@@ -42,7 +42,7 @@ Cílem aplikace je poskytnout univerzální, konfigurovatelný nástroj pro gene
 ```mermaid
 flowchart LR
     USER["Uživatel (Plánovač / Vyučující)"]
-    UC1["Načíst nebo upravit scénář, lékaře a pravidla (JSON / Editor i za běhu)"]
+    UC1["Načíst, upravit a živě znovu načíst scénář a pravidla (JSON i za běhu)"]
     UC2["Nastavit počet procesů a režim (UNLIMITED / LIMIT / TIMEOUT)"]
     UC3["Spustit paralelní generování rozpisů (START)"]
     UC4["Zobrazit živý stav výpočtu a jednotlivých procesů (STATUS / Sledování)"]
@@ -67,7 +67,7 @@ flowchart LR
 
 Aplikace je rozčleněna do 5 oddělených vrstev (balíčků) podle principu jediné odpovědnosti (**SRP**):
 - `src/model` – doménové entity (`Doctor`, `ShiftSlot`, `HospitalScenario`, `Schedule`),
-- `src/rules` – rozhraní pravidel `SchedulingRuleInterface`, 6 konkrétních tříd pravidel a továrna `RuleFactory`,
+- `src/rules` – rozhraní pravidel `SchedulingRuleInterface`, společný základ `BaseSchedulingRule`, 6 konkrétních tříd pravidel a továrna `RuleFactory`,
 - `src/engine` – kombinatorický generátor `combinations`, sekvenční backtracking řešič `SequentialSolver`, paralelní proces `WorkerProcess` a koordinátor `ParallelCoordinator`,
 - `src/storage` – `ConfigLoader`, `ScheduleExporter`, `ActivityLogger` a binární zámek `InstanceLock`,
 - `src/ui` – validovaná čtečka vstupů `InputReader` a interaktivní řadič `ConsoleController`.
@@ -128,6 +128,11 @@ classDiagram
         +describe() str
     }
 
+    class BaseSchedulingRule {
+        +is_doctor_allowed_on_slot(doctor_index: int, slot: ShiftSlot, scenario: HospitalScenario) bool
+        +is_complete_valid(assignments: list, scenario: HospitalScenario) bool
+    }
+
     class RuleFactory {
         +create_rule(rule_data: dict)$ SchedulingRuleInterface
         +create_rules_list(rules_data: list)$ list
@@ -144,10 +149,7 @@ classDiagram
 
     class WorkerProcess {
         -_worker_index: int
-        -_task_queue: Queue
-        -_result_queue: Queue
-        -_run_event: Event
-        -_stop_event: Event
+        -_shared_channels: dict
         +run()
     }
 
@@ -170,6 +172,7 @@ classDiagram
     HospitalScenario *-- Doctor
     HospitalScenario *-- ShiftSlot
     HospitalScenario *-- SchedulingRuleInterface
+    SchedulingRuleInterface <|-- BaseSchedulingRule
     RuleFactory ..> SchedulingRuleInterface : creates
     SequentialSolver --> HospitalScenario
     SequentialSolver ..> Schedule : builds
@@ -381,8 +384,8 @@ Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vl�
    ```
 2. Spusťte aplikaci zcela bez IDE dvojklikem na **`bin\run.bat`** (případně příkazem `python src\main.py`).
 3. **Zadání slovní úlohy a interaktivní řízení:**
-   - Přes **`[10] Interaktivní editor scénáře`** vytvoříte novou nemocnici nebo upravíte stávající (lékaři, atestace, kapacity, denní výjimky, pravidla) – editor lze používat **i během již běžícího výpočtu** a změny ihned aplikovat přepočtem.
-   - Přes **`[9]`** lze načíst nebo uložit scénář do čitelného JSON souboru ve složce `config/`.
+   - Přes **`[9]`** načtete připravený scénář z `config/`, uložíte šablonu JSON pro úpravu v běžném textovém editoru (např. Poznámkový blok) nebo stiskem **`[9] -> [1]`** živě znovu načtete upravený JSON soubor i během běžícího výpočtu s nabídkou okamžitého přepočtu.
+   - Přes **`[10]`** zobrazíte detail aktuálního scénáře, lékařů, pravidel i etických upozornění.
    - Přes **`[8]`** nastavíte počet procesů a režim (`UNLIMITED`, `LIMIT`, `TIMEOUT`).
    - Přes **`[1] START`**, **`[2] STATUS`**, **`[3] PAUSE`**, **`[4] RESUME`**, **`[5] RESTART`**, **`[6] STOP`**, **`[12] Živé sledování`** a **`[0] EXIT`** plně řídíte paralelní výpočet.
    - Přes **`[7]`** zobrazíte kalendářní rozpis pro lékaře a exportujete jej do `TXT`, `CSV` nebo `JSON`.
@@ -405,7 +408,7 @@ Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vl�
 ## 10. Ověření, testování a validace
 
 ### 10.1 Automatizované unit a integrační testy (`unittest`) a pokrytí (`coverage`)
-Sada **38 automatizovaných testů** ve složce `/test` (spouštěná přes `bin\run_tests.bat`) dosahuje při měření nástrojem `coverage` (`python -m coverage run --source=src -m unittest discover -s test`) celkového pokrytí **87 %** celého balíčku `src` (jádro modelu, pravidel, sekvenčního řešiče, paralelního koordinátoru i hlavního spouštěče `main.py` dosahuje **88–100 %**).
+Sada **19 automatizovaných testů** pokrývajících všechny vrstvy i všech 5 vzorových scénářů `VO1`–`R5X` ve složce `/test` (spouštěná přes `bin\run_tests.bat`) dosahuje při měření nástrojem `coverage` (`python -m coverage run --source=src -m unittest discover -s test`) celkového pokrytí **90 %** celého balíčku `src` (jádro modelu, pravidel, sekvenčního řešiče, paralelního koordinátoru, úložiště i `main.py` dosahuje **88–100 %**).
 
 ### 10.2 Výsledky ověření na všech 5 referenčních scénářích
 
@@ -429,6 +432,7 @@ Sada **38 automatizovaných testů** ve složce `/test` (spouštěná přes `bin
 - `v0.5.0` – Binární zámek `lock.dat`, JSON konfigurace `VO1`–`R5X`, exportéry `TXT/CSV/JSON`, konzolové UI a `.bat` skripty.
 - `v1.0.0` – Kompletní dokumentace, UML diagramy a měření pokrytí testy.
 - `v1.1.0` – Živá změna požadavků za běhu výpočtu, detekce protichůdných/neetických pravidel, 64bitové dávkové čítače řešení a živé sledování postupu.
+- `v1.2.0` – Refaktoring a zeštíhlení kódu (odstranění duplicit přes `BaseSchedulingRule` a společný `ensure_directory`, sloučení sdílených IPC kanálů, nahrazení zdlouhavého klikacího průvodce okamžitým živým znovunačtením JSON konfigurace za běhu, pokrytí testů 90 %).
 
 ### 11.2 Známá omezení aplikace
 1. **Exponenciální velikost stavového prostoru v režimu `UNLIMITED`:** U velkých nemocnic (např. 10 lékařů na 28 dnů) existují miliardy platných rozpisů, takže úplné prohledání celého prostoru v režimu `UNLIMITED` není v reálném čase dokončitelné – k tomu slouží režimy `LIMIT N` a `TIMEOUT X`.

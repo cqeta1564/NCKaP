@@ -10,10 +10,9 @@ class Doctor:
     """Reprezentuje jednoho lékaře v nemocnici včetně jeho atestací a preference směn."""
 
     def __init__(self, name: str, qualifications=None, preferred_shift_type: str = SHIFT_ANY):
-        """
-        Inicializuje novou instanci lékaře s validací vstupních údajů.
+        """Inicializuje lékaře s validací jména, atestací a preference směn.
 
-        :param name: Unikátní jméno lékaře.
+        :param name: Unikátní neprázdné jméno lékaře.
         :param qualifications: Kolekce názvů atestací nebo None.
         :param preferred_shift_type: Nezávazná preference směny (DAY, NIGHT nebo ANY).
         """
@@ -23,98 +22,55 @@ class Doctor:
 
     @property
     def name(self) -> str:
-        """
-        Vrátí jméno lékaře.
-
-        :return: Jméno lékaře jako neprázdný řetězec.
-        """
+        """Vrátí jméno lékaře."""
         return self._name
 
     @name.setter
     def name(self, value: str):
-        """
-        Nastaví a zvaliduje jméno lékaře.
-
-        :param value: Nové jméno lékaře.
-        """
+        """Nastaví a zvaliduje jméno lékaře."""
         if type(value) is not str or len(value.strip()) == 0:
             raise ValueError("Jméno lékaře musí být neprázdný textový řetězec.")
         self._name = value.strip()
 
     @property
     def qualifications(self) -> set:
-        """
-        Vrátí kopii množiny atestací lékaře.
-
-        :return: Množina názvů atestací v malých písmenech.
-        """
+        """Vrátí kopii množiny atestací lékaře."""
         return set(self._qualifications)
 
     @qualifications.setter
     def qualifications(self, values):
-        """
-        Nastaví a zvaliduje množinu atestací lékaře.
-
-        :param values: Iterovatelná kolekce textových názvů atestací.
-        """
+        """Nastaví a normalizuje množinu atestací lékaře."""
         if type(values) not in (set, list, tuple):
             raise ValueError("Atestace musí být zadány jako seznam, n-tice nebo množina.")
-        normalized_qualifications = set()
+        normalized = set()
         for item in values:
             if type(item) is not str or len(item.strip()) == 0:
                 raise ValueError("Každá atestace musí být neprázdný textový řetězec.")
-            normalized_qualifications.add(item.strip().lower())
-        self._qualifications = normalized_qualifications
+            normalized.add(item.strip().lower())
+        self._qualifications = normalized
 
     @property
     def preferred_shift_type(self) -> str:
-        """
-        Vrátí nezávazně preferovaný typ směny lékaře.
-
-        :return: Hodnota DAY, NIGHT nebo ANY.
-        """
+        """Vrátí nezávazně preferovaný typ směny lékaře."""
         return self._preferred_shift_type
 
     @preferred_shift_type.setter
     def preferred_shift_type(self, value: str):
-        """
-        Nastaví nezávaznou preferenci typu směny.
-
-        :param value: Požadovaná preference (DAY, NIGHT nebo ANY).
-        """
-        if type(value) is not str:
-            raise ValueError("Preference směny musí být textový řetězec.")
-        normalized_value = value.strip().upper()
-        if normalized_value not in ALLOWED_SHIFT_PREFERENCES:
+        """Nastaví a zvaliduje preferenci typu směny."""
+        if type(value) is not str or value.strip().upper() not in ALLOWED_SHIFT_PREFERENCES:
             raise ValueError(f"Nepovolená preference směny: {value}.")
-        self._preferred_shift_type = normalized_value
+        self._preferred_shift_type = value.strip().upper()
 
     def has_qualification(self, qualification: str) -> bool:
-        """
-        Ověří, zda má lékař zadanou atestaci.
-
-        :param qualification: Název hledané atestace.
-        :return: True, pokud lékař atestaci vlastní, jinak False.
-        """
-        if type(qualification) is not str:
-            return False
-        return qualification.strip().lower() in self._qualifications
+        """Ověří, zda má lékař zadanou atestaci."""
+        return type(qualification) is str and qualification.strip().lower() in self._qualifications
 
     def prefers_shift(self, shift_type: str) -> bool:
-        """
-        Zjistí, zda zadaný typ směny odpovídá měkké preferenci lékaře.
-
-        :param shift_type: Typ směny (DAY nebo NIGHT).
-        :return: True, pokud lékař tento typ směny preferuje, jinak False.
-        """
+        """Zjistí, zda zadaný typ směny odpovídá měkké preferenci lékaře."""
         return self._preferred_shift_type == shift_type
 
     def to_dictionary(self) -> dict:
-        """
-        Převede instanci lékaře na slovník vhodný pro uložení do JSON.
-
-        :return: Slovník s atributy lékaře.
-        """
+        """Převede lékaře do slovníku pro JSON konfiguraci."""
         return {
             "name": self._name,
             "qualifications": sorted(list(self._qualifications)),
@@ -123,44 +79,21 @@ class Doctor:
 
     @staticmethod
     def from_dictionary(data: dict):
-        """
-        Vytvoří instanci lékaře ze slovníku načteného z konfigurace.
-
-        :param data: Slovník obsahující klíč name a volitelně qualifications a preferred_shift_type.
-        :return: Nová instance třídy Doctor.
-        """
+        """Vytvoří instanci lékaře ze slovníku načteného z konfigurace."""
         if type(data) is not dict or "name" not in data:
             raise ValueError("Záznam lékaře musí být slovník obsahující klíč 'name'.")
-        qualifications = data.get("qualifications", [])
-        preferred_shift_type = data.get("preferred_shift_type", SHIFT_ANY)
-        return Doctor(data["name"], qualifications, preferred_shift_type)
+        return Doctor(data["name"], data.get("qualifications", []), data.get("preferred_shift_type", SHIFT_ANY))
 
     def __str__(self) -> str:
-        """
-        Vrátí čitelnou textovou reprezentaci lékaře včetně jeho atestací.
-
-        :return: Formátovaný popis lékaře.
-        """
+        """Vrátí čitelný popis lékaře včetně případných atestací."""
         if len(self._qualifications) == 0:
             return self._name
-        joined_qualifications = ", ".join(sorted(list(self._qualifications)))
-        return f"{self._name} [{joined_qualifications}]"
+        return f"{self._name} [{', '.join(sorted(list(self._qualifications)))}]"
 
     def __eq__(self, other) -> bool:
-        """
-        Porovná dva lékaře podle jejich unikátního jména.
-
-        :param other: Druhý objekt k porovnání.
-        :return: True, pokud jde o lékaře se stejným jménem, jinak False.
-        """
-        if not isinstance(other, Doctor):
-            return False
-        return self._name == other._name
+        """Porovná dva lékaře podle jejich unikátního jména."""
+        return isinstance(other, Doctor) and self._name == other._name
 
     def __hash__(self) -> int:
-        """
-        Vrátí hash lékaře odvozený z jeho jména pro ukládání do množin a slovníků.
-
-        :return: Celočíselný hash objektu.
-        """
+        """Vrátí hash lékaře odvozený z jeho jména."""
         return hash(self._name)

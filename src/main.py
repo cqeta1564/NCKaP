@@ -18,12 +18,7 @@ from src.ui.input_reader import InputReader
 
 
 def parse_command_line_arguments(arguments: list) -> tuple:
-    """
-    Zpracuje volitelné argumenty příkazové řádky (--unlock a --config <cesta>).
-
-    :param arguments: Seznam argumentů sys.argv bez názvu skriptu.
-    :return: Dvojice (force_unlock: bool, custom_scenario_path nebo None).
-    """
+    """Zpracuje volitelné argumenty příkazové řádky (--unlock a --config <cesta>)."""
     force_unlock = False
     custom_scenario_path = None
     index = 0
@@ -39,70 +34,32 @@ def parse_command_line_arguments(arguments: list) -> tuple:
 
 
 def load_initial_scenario(scenario_path: str) -> HospitalScenario:
-    """
-    Načte počáteční scénář nemocnice ze souboru nebo vytvoří minimální záložní scénář.
-
-    :param scenario_path: Cesta k výchozímu JSON souboru scénáře.
-    :return: Instance HospitalScenario.
-    """
+    """Načte počáteční scénář nemocnice z JSON nebo vrátí minimální záložní scénář."""
     if scenario_path is not None and os.path.isfile(scenario_path):
         return ConfigLoader.load_scenario(scenario_path)
-    return HospitalScenario(
-        hospital_name="Výchozí oddělení",
-        total_days=2,
-        doctors=[Doctor("Adam"), Doctor("Barbora")],
-        rules=[MaxOneShiftPerDayRule()],
-    )
+    return HospitalScenario("Výchozí oddělení", 2, [Doctor("Adam"), Doctor("Barbora")], rules=[MaxOneShiftPerDayRule()])
 
 
-def run_application(
-    arguments=None,
-    lock_file_path=None,
-    input_function=input,
-    output_function=print,
-) -> int:
-    """
-    Zajistí zámek jediné instance, načte konfiguraci a spustí interaktivní konzolové rozhraní.
-
-    :param arguments: Seznam argumentů příkazové řádky nebo None pro sys.argv[1:].
-    :param lock_file_path: Vlastní cesta k binárnímu zámku nebo None pro výchozí lock.dat.
-    :param input_function: Funkce pro načítání vstupu z klávesnice.
-    :param output_function: Funkce pro výpis textu uživateli.
-    :return: Návratový kód aplikace (0 při úspěchu, 1 při zablokování zámkem).
-    """
+def run_application(arguments=None, lock_file_path=None, input_function=input, output_function=print) -> int:
+    """Zajistí zámek jediné instance, načte konfiguraci a spustí interaktivní konzoli."""
     os.chdir(PROJECT_ROOT)
-    cli_arguments = sys.argv[1:] if arguments is None else arguments
-    force_unlock, custom_scenario_path = parse_command_line_arguments(cli_arguments)
+    force_unlock, custom_scenario_path = parse_command_line_arguments(sys.argv[1:] if arguments is None else arguments)
+    resolved_lock = lock_file_path if lock_file_path is not None else os.path.join(PROJECT_ROOT, "lock.dat")
 
-    resolved_lock_path = (
-        lock_file_path if lock_file_path is not None else os.path.join(PROJECT_ROOT, "lock.dat")
-    )
-    instance_lock = InstanceLock(resolved_lock_path)
+    instance_lock = InstanceLock(resolved_lock)
     if not instance_lock.acquire(force_unlock=force_unlock):
-        output_function("Chyba: Jiná instance aplikace již na tomto počítači běží (soubor lock.dat je uzamčen).")
-        output_function(
-            "Pokud předchozí běh skončil pádem operačního systému, spusťte program s přepínačem --unlock."
-        )
+        output_function("Chyba: Jiná instance aplikace již běží (lock.dat). Po pádu OS použijte --unlock.")
         return 1
 
     coordinator = ParallelCoordinator(log_directory=os.path.join(PROJECT_ROOT, "logs"))
     try:
-        settings_path = os.path.join(PROJECT_ROOT, "config", "app_settings.json")
-        settings = ConfigLoader.load_app_settings(settings_path)
-        target_scenario_path = (
-            custom_scenario_path if custom_scenario_path is not None else settings["default_scenario"]
-        )
-        initial_scenario = load_initial_scenario(target_scenario_path)
+        settings = ConfigLoader.load_app_settings(os.path.join(PROJECT_ROOT, "config", "app_settings.json"))
+        scenario_path = custom_scenario_path if custom_scenario_path is not None else settings["default_scenario"]
+        loaded_path = scenario_path if scenario_path is not None and os.path.isfile(scenario_path) else None
         reader = InputReader(input_function=input_function, output_function=output_function)
-
-        controller = ConsoleController(
-            coordinator=coordinator,
-            initial_scenario=initial_scenario,
-            settings=settings,
-            reader=reader,
-            output_function=output_function,
-        )
-        controller.run_interactive_loop()
+        ConsoleController(
+            coordinator, load_initial_scenario(scenario_path), settings, reader, output_function, loaded_path
+        ).run_interactive_loop()
         return 0
     finally:
         if coordinator.is_active():

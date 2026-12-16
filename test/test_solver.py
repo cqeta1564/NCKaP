@@ -1,4 +1,4 @@
-"""Unit testy generátoru kombinací a sekvenčního řešiče na všech 5 vzorových situacích VO1 až R5X."""
+"""Unit testy generátoru kombinací a sekvenčního řešiče na všech 5 vzorových scénářích VO1 až R5X."""
 
 import unittest
 
@@ -23,10 +23,10 @@ from src.rules.rules import (
 
 
 class TestSolver(unittest.TestCase):
-    """Ověřuje generátor kombinací, úplnost prohledávání a všech 5 referenčních scénářů ze zadání."""
+    """Ověřuje generátor kombinací, úplnost prohledávání, všech 5 referenčních scénářů i konflikty."""
 
-    def test_generate_combinations_completeness_and_edge_cases(self):
-        """Ověří bezduplicitní generování kombinací a hraniční vstupy."""
+    def test_generate_combinations_and_vo1(self):
+        """Ověří generátor kombinací a úplnost scénáře VO1 (přesně 4 unikátní rozpisy)."""
         pairs = list(generate_combinations(["A", "B", "C", "D"], 2))
         self.assertEqual(len(pairs), 6)
         self.assertEqual(len(set(pairs)), 6)
@@ -35,69 +35,35 @@ class TestSolver(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(generate_combinations(["A"], -1))
 
-    def test_scenario_vo1_simple_planning_completeness(self):
-        """VO1: 2 lékaři, 2 dny (Po-Út), 1 na denní, 1 na noční -> přesně 4 unikátní rozpisy."""
-        scenario = HospitalScenario(
-            hospital_name="VO1 Oddělení",
-            total_days=2,
-            doctors=[Doctor("Adam"), Doctor("Barbora")],
-            start_weekday=0,
-            weekday_day_doctors=1,
-            weekday_night_doctors=1,
-            rules=[MaxOneShiftPerDayRule()],
-        )
-        solver = SequentialSolver(scenario)
-        schedules, found_count, unused_nodes = solver.solve()
+        vo1 = HospitalScenario("VO1", 2, [Doctor("Adam"), Doctor("Barbora")], rules=[MaxOneShiftPerDayRule()])
+        schedules, found_count, unused_nodes = SequentialSolver(vo1).solve()
         self.assertEqual(found_count, 4)
         self.assertEqual(len(set(schedules)), 4)
 
-    def test_scenario_vt2_individual_availability(self):
-        """VT2: 5 lékařů, celý týden, individuální dostupnost, min/max směn a odpočinek po noční."""
-        doctors = [
-            Doctor("Adam"),
-            Doctor("Barbora"),
-            Doctor("Cyril"),
-            Doctor("David"),
-            Doctor("Eva"),
-        ]
-        rules = [
+    def test_vt2_vu3_and_o4v_reference_scenarios(self):
+        """Ověří správnost nalezených rozpisů pro vzorové situace VT2, VU3 (LIMIT 10) a O4V (28 dnů)."""
+        vt2_rules = [
             MaxOneShiftPerDayRule(),
             RestAfterNightShiftRule(),
             DoctorAvailabilityRule("Adam", forbidden_weekdays=[0, 2]),
             DoctorAvailabilityRule("Barbora", forbidden_weekdays=[5, 6]),
             DoctorAvailabilityRule("Cyril", allowed_shift_type=SHIFT_NIGHT),
-            ShiftCountLimitRule("David", scope=SCOPE_PER_WEEK, min_shifts=2),
-            ShiftCountLimitRule("Eva", scope=SCOPE_PER_WEEK, max_shifts=3),
+            ShiftCountLimitRule("David", SCOPE_PER_WEEK, min_shifts=2),
+            ShiftCountLimitRule("Eva", SCOPE_PER_WEEK, max_shifts=3),
         ]
-        scenario = HospitalScenario(
-            hospital_name="VT2 Oddělení",
-            total_days=7,
-            doctors=doctors,
-            start_weekday=0,
-            rules=rules,
-        )
-        solver = SequentialSolver(scenario)
-        schedules, found_count, unused_nodes = solver.solve(limit_count=50)
-        self.assertEqual(found_count, 50)
-        self.assertEqual(len(schedules), len(set(schedules)))
+        vt2 = HospitalScenario("VT2", 7, [Doctor(name) for name in ("Adam", "Barbora", "Cyril", "David", "Eva")], rules=vt2_rules)
+        vt2_schedules, vt2_count, unused_nodes = SequentialSolver(vt2).solve(limit_count=50)
+        self.assertEqual(vt2_count, 50)
+        self.assertEqual(len(set(vt2_schedules)), 50)
+        for schedule in vt2_schedules:
+            self.assertTrue(all(rule.is_complete_valid(list(schedule.assignments), vt2) for rule in vt2_rules))
 
-        for schedule in schedules:
-            for rule in rules:
-                self.assertTrue(rule.is_complete_valid(list(schedule.assignments), scenario))
-
-    def test_scenario_vu3_qualifications_and_relationships_limit_10(self):
-        """VU3: 8 lékařů, chirurgická atestace, dohled, zákaz dvojice a LIMIT 10."""
-        doctors = [
-            Doctor("Adam", ["chirurgie"]),
-            Doctor("Barbora", ["chirurgie"]),
-            Doctor("Cyril", ["chirurgie"]),
-            Doctor("David"),
-            Doctor("Eva"),
-            Doctor("Filip"),
-            Doctor("Gabriela", ["chirurgie", "intenzivni_medicina"]),
-            Doctor("Hana", ["anesteziologie"]),
+        vu3_doctors = [
+            Doctor("Adam", ["chirurgie"]), Doctor("Barbora", ["chirurgie"]), Doctor("Cyril", ["chirurgie"]),
+            Doctor("David"), Doctor("Eva"), Doctor("Filip"),
+            Doctor("Gabriela", ["chirurgie", "intenzivni_medicina"]), Doctor("Hana", ["anesteziologie"]),
         ]
-        rules = [
+        vu3_rules = [
             MaxOneShiftPerDayRule(),
             DoctorPairRule(PAIR_REQUIRES_PARTNER, "David", ["Adam", "Gabriela"]),
             DoctorPairRule(PAIR_FORBIDDEN_TOGETHER, "Barbora", ["Cyril"]),
@@ -106,144 +72,59 @@ class TestSolver(unittest.TestCase):
             MaxConsecutiveRule(1, CONSECUTIVE_NIGHT_SHIFTS, "Gabriela"),
             DoctorAvailabilityRule("Hana", allowed_shift_type=SHIFT_DAY),
         ]
-        scenario = HospitalScenario(
-            hospital_name="VU3 Chirurgie",
-            total_days=7,
-            doctors=doctors,
-            start_weekday=0,
-            weekday_day_doctors=2,
-            weekend_day_doctors=2,
-            weekday_night_doctors=2,
-            weekend_night_doctors=2,
-            day_qualifications={"chirurgie": 1},
-            night_qualifications={"chirurgie": 1},
-            rules=rules,
-        )
-        solver = SequentialSolver(scenario)
-        schedules, found_count, unused_nodes = solver.solve(limit_count=10)
-        self.assertEqual(found_count, 10)
-        self.assertEqual(len(set(schedules)), 10)
+        vu3 = HospitalScenario("VU3", 7, vu3_doctors, 0, 2, 2, 2, 2, {"chirurgie": 1}, {"chirurgie": 1}, rules=vu3_rules)
+        vu3_schedules, vu3_count, unused_nodes = SequentialSolver(vu3).solve(limit_count=10)
+        self.assertEqual(vu3_count, 10)
+        self.assertEqual(len(set(vu3_schedules)), 10)
+        for schedule in vu3_schedules:
+            self.assertTrue(all(rule.is_complete_valid(list(schedule.assignments), vu3) for rule in vu3_rules))
 
-        for schedule in schedules:
-            for rule in rules:
-                self.assertTrue(rule.is_complete_valid(list(schedule.assignments), scenario))
-
-    def test_scenario_o4v_four_weeks_changes_and_preferences(self):
-        """O4V: 10 lékařů, 28 dnů (4 týdny), dovolená, výjimka poslední pondělí, preference, LIMIT 1."""
-        doctors = [
-            Doctor("Adam"),
-            Doctor("Barbora"),
-            Doctor("Cyril"),
-            Doctor("David"),
-            Doctor("Eva"),
-            Doctor("Filip"),
-            Doctor("Gabriela"),
-            Doctor("Hana"),
-            Doctor("Ivan", [], SHIFT_NIGHT),
-            Doctor("Jana", [], SHIFT_DAY),
-        ]
-        rules = [
+        o4v_doctors = [Doctor(name) for name in ("Adam", "Barbora", "Cyril", "David", "Eva", "Filip", "Gabriela", "Hana")]
+        o4v_doctors.extend([Doctor("Ivan", [], SHIFT_NIGHT), Doctor("Jana", [], SHIFT_DAY)])
+        o4v_rules = [
             MaxOneShiftPerDayRule(),
             DoctorAvailabilityRule("Adam", forbidden_days=list(range(7, 14))),
             DoctorAvailabilityRule("Barbora", forbidden_weekdays=[0], exception_days=[21]),
             DoctorAvailabilityRule("Cyril", allowed_shift_type=SHIFT_DAY, from_day=0, to_day=13),
-            ShiftCountLimitRule("David", scope=SCOPE_TOTAL, max_shifts=8),
-            DoctorPairRule(PAIR_FORBIDDEN_TOGETHER, "Eva", ["Filip"], active_weekdays=[0, 1, 2, 3, 4]),
+            ShiftCountLimitRule("David", SCOPE_TOTAL, max_shifts=8),
+            DoctorPairRule(PAIR_FORBIDDEN_TOGETHER, "Eva", ["Filip"], [0, 1, 2, 3, 4]),
             MaxConsecutiveRule(3, CONSECUTIVE_WORKING_DAYS, "Gabriela"),
-            ShiftCountLimitRule("Hana", scope=SCOPE_PER_WEEK, shift_type=SHIFT_DAY, min_shifts=1),
+            ShiftCountLimitRule("Hana", SCOPE_PER_WEEK, SHIFT_DAY, min_shifts=1),
         ]
-        scenario = HospitalScenario(
-            hospital_name="O4V Nemocnice",
-            total_days=28,
-            doctors=doctors,
-            start_weekday=0,
-            weekday_day_doctors=3,
-            weekend_day_doctors=2,
-            weekday_night_doctors=2,
-            weekend_night_doctors=2,
-            rules=rules,
-        )
-        solver = SequentialSolver(scenario)
-        schedules, found_count, unused_nodes = solver.solve(limit_count=1)
-        self.assertEqual(found_count, 1)
-        for rule in rules:
-            self.assertTrue(rule.is_complete_valid(list(schedules[0].assignments), scenario))
+        o4v = HospitalScenario("O4V", 28, o4v_doctors, 0, 3, 2, 2, 2, rules=o4v_rules)
+        o4v_schedules, o4v_count, unused_nodes = SequentialSolver(o4v).solve(limit_count=1)
+        self.assertEqual(o4v_count, 1)
+        self.assertTrue(all(rule.is_complete_valid(list(o4v_schedules[0].assignments), o4v) for rule in o4v_rules))
 
-    def test_scenario_r5x_staff_shortage_detected_immediately(self):
-        """R5X: 6 lékařů, 2 na denní + 2 na noční, v pátek 4 chybí -> neřešitelné (0 rozpisů)."""
-        doctors = [
-            Doctor("Adam"),
-            Doctor("Barbora"),
-            Doctor("Cyril"),
-            Doctor("David"),
-            Doctor("Eva"),
-            Doctor("Filip"),
-        ]
-        rules = [
-            MaxOneShiftPerDayRule(),
-            DoctorAvailabilityRule("Adam", forbidden_days=[4]),
-            DoctorAvailabilityRule("Barbora", forbidden_days=[4]),
-            DoctorAvailabilityRule("Cyril", forbidden_days=[4]),
-            DoctorAvailabilityRule("David", forbidden_days=[4]),
-        ]
-        scenario = HospitalScenario(
-            hospital_name="R5X Oddělení",
-            total_days=7,
-            doctors=doctors,
-            start_weekday=0,
-            weekday_day_doctors=2,
-            weekend_day_doctors=2,
-            weekday_night_doctors=2,
-            weekend_night_doctors=2,
-            rules=rules,
-        )
-        solver = SequentialSolver(scenario)
-        is_feasible, reason = solver.check_feasibility()
-        self.assertFalse(is_feasible)
+    def test_r5x_infeasibility_conflicts_and_ethical_warnings(self):
+        """Ověří okamžitou detekci R5X, konfliktních minim směn i etická upozornění."""
+        r5x_doctors = [Doctor(name) for name in ("Adam", "Barbora", "Cyril", "David", "Eva", "Filip")]
+        r5x_rules = [MaxOneShiftPerDayRule()] + [DoctorAvailabilityRule(name, forbidden_days=[4]) for name in ("Adam", "Barbora", "Cyril", "David")]
+        r5x_solver = SequentialSolver(HospitalScenario("R5X", 7, r5x_doctors, 0, 2, 2, 2, 2, rules=r5x_rules))
+        feasible, reason = r5x_solver.check_feasibility()
+        self.assertFalse(feasible)
         self.assertIn("Den 5", reason)
+        self.assertEqual(r5x_solver.solve(), ([], 0, 0))
 
-        schedules, found_count, visited_nodes = solver.solve()
-        self.assertEqual(found_count, 0)
-        self.assertEqual(len(schedules), 0)
-        self.assertEqual(visited_nodes, 0)
-
-    def test_contradictory_rules_and_ethical_warnings(self):
-        """Ověří detekci protichůdných pravidel (dovolená vs minimum směn) a etických upozornění."""
-        contradictory = HospitalScenario(
-            hospital_name="Konfliktní oddělení",
-            total_days=7,
-            doctors=[Doctor("Adam"), Doctor("Barbora"), Doctor("Cyril")],
+        conflict_scenario = HospitalScenario(
+            "Konflikt", 7, [Doctor("Adam"), Doctor("Barbora"), Doctor("Cyril")],
             rules=[
                 MaxOneShiftPerDayRule(),
                 DoctorAvailabilityRule("Adam", forbidden_days=[0, 1, 2, 3, 4, 5]),
-                ShiftCountLimitRule("Adam", scope=SCOPE_PER_WEEK, min_shifts=3),
+                ShiftCountLimitRule("Adam", SCOPE_PER_WEEK, min_shifts=3),
             ],
         )
-        solver = SequentialSolver(contradictory)
-        feasible, reason = solver.check_feasibility()
-        self.assertFalse(feasible)
-        self.assertIn("Konflikt pravidel pro lékaře Adam", reason)
+        conflict_ok, conflict_reason = SequentialSolver(conflict_scenario).check_feasibility()
+        self.assertFalse(conflict_ok)
+        self.assertIn("Konflikt pravidel pro lékaře Adam", conflict_reason)
 
-        unethical_scenario = HospitalScenario(
-            hospital_name="Bez ochranných pravidel",
-            total_days=7,
-            doctors=[Doctor("Adam"), Doctor("Barbora")],
-            rules=[],
+        unethical = HospitalScenario("Bez pravidel", 7, [Doctor("Adam"), Doctor("Barbora")], rules=[])
+        self.assertEqual(len(SequentialSolver(unethical).check_ethical_warnings()), 3)
+        ethical = HospitalScenario(
+            "Etické", 7, [Doctor("Adam"), Doctor("Barbora"), Doctor("Cyril")],
+            rules=[MaxOneShiftPerDayRule(), RestAfterNightShiftRule(), MaxConsecutiveRule(5, CONSECUTIVE_WORKING_DAYS)],
         )
-        warnings = SequentialSolver(unethical_scenario).check_ethical_warnings()
-        self.assertEqual(len(warnings), 3)
-
-        ethical_scenario = HospitalScenario(
-            hospital_name="Eticky ošetřené oddělení",
-            total_days=7,
-            doctors=[Doctor("Adam"), Doctor("Barbora"), Doctor("Cyril")],
-            rules=[
-                MaxOneShiftPerDayRule(),
-                RestAfterNightShiftRule(),
-                MaxConsecutiveRule(5, CONSECUTIVE_WORKING_DAYS),
-            ],
-        )
-        self.assertEqual(SequentialSolver(ethical_scenario).check_ethical_warnings(), [])
+        self.assertEqual(SequentialSolver(ethical).check_ethical_warnings(), [])
 
 
 if __name__ == "__main__":
