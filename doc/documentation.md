@@ -10,7 +10,7 @@
 - **Název školy:** Střední průmyslová škola elektrotechnická, Praha 2, Ječná 30
 - **Předmět a charakter díla:** Školní projekt vypracovaný v rámci předmětu **Programové vybavení (PV)** ve 4. ročníku (školní rok 2026/2027)
 - **Datum vypracování:** 15. prosince 2026
-- **Verze dokumentace a aplikace:** `1.2.0`
+- **Verze dokumentace a aplikace:** `1.3.0`
 
 ---
 
@@ -20,7 +20,7 @@
 Cílem aplikace je poskytnout univerzální, konfigurovatelný nástroj pro generování a vyhledávání přípustných rozpisů 12hodinových lékařských služeb (denní směna `07:00–19:00` a noční směna `19:00–07:00`) pro libovolné nemocniční oddělení. Protože počet kombinací u vícedenních rozpisů a většího počtu lékařů roste exponenciálně (až do miliard stavů), aplikace musí využívat **skutečný fyzický paralelismus** na více jádrech procesoru a zároveň zůstat po celou dobu běhu interaktivně ovladatelná.
 
 ### 2.2 Funkční požadavky (Functional Requirements)
-1. **Univerzální model nemocnice:** Podpora libovolného počtu lékařů, odborných atestací (kvalifikací), nezávazných preferencí typu směny, libovolné délky plánovaného období a odlišných personálních i kvalifikačních požadavků pro všední dny, víkendy či mimořádné konkrétní dny (`slot_overrides`).
+1. **Univerzální model nemocnice:** Podpora libovolného počtu lékařů, odborných atestací (kvalifikací), nezávazných preferencí typu směny, libovolné délky plánovaného období a odlišných personálních i kvalifikačních požadavků pro všední dny a víkendy.
 2. **Skládatelný systém pravidel:** Možnost libovolně kombinovat pravidla bez zásahu do zdrojového kódu:
    - maximálně jedna směna denně,
    - povinný odpočinek po noční směně (zákaz nástupu na denní směnu následující den),
@@ -28,13 +28,13 @@ Cílem aplikace je poskytnout univerzální, konfigurovatelný nástroj pro gene
    - individuální dostupnost (dovolené, konference, zakázané dny v týdnu včetně výjimek, omezení na denní/noční směny ve vybraném časovém okně),
    - minimální a maximální počet směn za týden nebo za celé období,
    - vzájemné vztahy lékařů na směně (zákaz společné služby, podmíněná služba jen o víkendu, povinný dohled atestovaného školitele).
-3. **Předběžná kontrola konfliktů a etických rizik:** Okamžité odhalení neřešitelných situací (nedostatek lékařů, chybějící atestace, spor mezi dovolenou a přikázaným minimem směn) a zobrazení etických upozornění při absenci pravidel odpočinku.
+3. **Předběžná kontrola proveditelnosti a konfliktů:** Okamžité odhalení neřešitelných situací (nedostatek lékařů, chybějící atestace, spor mezi dovolenou a přikázaným minimem směn) ještě před spuštěním výpočetních procesů.
 4. **Tři režimy vyhledávání:**
    - `UNLIMITED` (**BEZ OMEZENÍ**) – vyhledání a přesné spočítání všech přípustných rozpisů (64bitové počítadlo pro miliardy stavů),
    - `LIMIT` (**LIMIT N**) – vyhledání nejvýše `N` různých přípustných rozpisů a okamžité zastavení,
    - `TIMEOUT` (**TIMEOUT X**) – vyhledávání po dobu maximálně `X` aktivních sekund.
-5. **Interaktivní řízení i úprava požadavků za běhu:** Po startu aplikace sama nespouští žádný výpočet. Během výpočtu umožňuje operace `START`, `STATUS` (včetně detailu každého pracovního procesu), `PAUSE` (0 % CPU), `RESUME`, `RESTART`, `STOP`, živé sledování postupu, bezodkladné ukončení `EXIT` i živou úpravu požadavků a pravidel přímo za běhu s okamžitým přepočtem.
-6. **Prezentace a export výsledků:** Srozumitelný kalendářní výpis pro lékaře včetně souhrnné statistiky odsloužených směn a export do formátů `TXT`, `CSV` a `JSON`.
+5. **Interaktivní řízení i změna konfigurace za běhu:** Po startu aplikace sama nespouští žádný výpočet. Během výpočtu umožňuje operace `START`, `STATUS` (včetně detailu každého pracovního procesu), `PAUSE` (0 % CPU), `RESUME`, `RESTART`, `STOP`, bezodkladné ukončení `EXIT` i živé znovunačtení upraveného JSON scénáře nebo změnu režimu za běhu.
+6. **Prezentace a export výsledků:** Srozumitelný kalendářní výpis pro lékaře včetně souhrnné statistiky odsloužených směn a export do formátů `TXT` a `JSON`.
 7. **Diagnostika a ochrana běhu:** Průběžné crash-safe logování činnosti všech vláken a procesů na disk s vynuceným zápisem `flush()` a binární souborový zámek `lock.dat` proti dvojímu spuštění aplikace.
 
 ### 2.3 Přehled případů užití (UML Use Case Diagram)
@@ -65,12 +65,13 @@ flowchart LR
 
 ## 3. Architektura aplikace a návrhové vzory (Strukturální UML diagramy)
 
-Aplikace je rozčleněna do 5 oddělených vrstev (balíčků) podle principu jediné odpovědnosti (**SRP**):
-- `src/model` – doménové entity (`Doctor`, `ShiftSlot`, `HospitalScenario`, `Schedule`),
-- `src/rules` – rozhraní pravidel `SchedulingRuleInterface`, společný základ `BaseSchedulingRule`, 6 konkrétních tříd pravidel a továrna `RuleFactory`,
-- `src/engine` – kombinatorický generátor `combinations`, sekvenční backtracking řešič `SequentialSolver`, paralelní proces `WorkerProcess` a koordinátor `ParallelCoordinator`,
-- `src/storage` – `ConfigLoader`, `ScheduleExporter`, `ActivityLogger` a binární zámek `InstanceLock`,
-- `src/ui` – validovaná čtečka vstupů `InputReader` a interaktivní řadič `ConsoleController`.
+Aplikace je záměrně navržena minimalisticky a přehledně v **6 logických modulech** přímo ve složce `src/` podle principu jediné odpovědnosti (**SRP**):
+- `src/model.py` – doménové entity (`Doctor`, `ShiftSlot`, `HospitalScenario`, `Schedule`),
+- `src/rules.py` – rozhraní pravidel `SchedulingRuleInterface`, společný základ `BaseRule`, 6 konkrétních tříd pravidel a továrna `RuleFactory`,
+- `src/solver.py` – kombinatorický generátor `generate_combinations` (`yield`) a sekvenční backtracking řešič `SequentialSolver`,
+- `src/parallel.py` – paralelní OS proces `WorkerProcess` a koordinátor `ParallelCoordinator`,
+- `src/storage.py` – `ActivityLogger` (`flush()` + `Lock`), binární zámek `InstanceLock` (`lock.dat`), načítání JSON konfigurací a export do `TXT`/`JSON`,
+- `src/main.py` – validovaná čtečka vstupů `InputReader`, interaktivní konzolové rozhraní `ConsoleApp` a vstupní bod `main()`.
 
 ### 3.1 Použité návrhové vzory
 1. **Polymorfní rozhraní / Strategy (`SchedulingRuleInterface`):** Každé pravidlo zapouzdřuje vlastní validační a ořezávací algoritmus za jednotným rozhraním (implementovaným v Pythonu přes `NotImplementedError`).
@@ -124,32 +125,29 @@ classDiagram
         +is_doctor_allowed_on_slot(doctor_index: int, slot: ShiftSlot, scenario: HospitalScenario) bool
         +is_partial_valid(assignments: list, slot_index: int, scenario: HospitalScenario) bool
         +is_complete_valid(assignments: list, scenario: HospitalScenario) bool
-        +to_dictionary() dict
         +describe() str
     }
 
-    class BaseSchedulingRule {
+    class BaseRule {
         +is_doctor_allowed_on_slot(doctor_index: int, slot: ShiftSlot, scenario: HospitalScenario) bool
         +is_complete_valid(assignments: list, scenario: HospitalScenario) bool
     }
 
     class RuleFactory {
         +create_rule(rule_data: dict)$ SchedulingRuleInterface
-        +create_rules_list(rules_data: list)$ list
     }
 
     class SequentialSolver {
         -_scenario: HospitalScenario
         +check_feasibility() tuple
-        +check_ethical_warnings() list
-        +generate_prefixes(target_prefix_count: int, max_depth) tuple
-        +search_from_prefix(prefix_assignments: list, start_slot_index: int, on_solution) int
-        +solve(limit_count, max_stored_schedules: int) tuple
+        +generate_prefixes(target_count: int, max_depth) tuple
+        +search_from_prefix(prefix: list, start_slot: int, on_solution) int
+        +solve(limit_count, max_stored: int) tuple
     }
 
     class WorkerProcess {
-        -_worker_index: int
-        -_shared_channels: dict
+        -_index: int
+        -_channels: dict
         +run()
     }
 
@@ -165,20 +163,20 @@ classDiagram
         +get_status() dict
     }
 
-    class ConsoleController {
-        +run_interactive_loop()
+    class ConsoleApp {
+        +run()
     }
 
     HospitalScenario *-- Doctor
     HospitalScenario *-- ShiftSlot
     HospitalScenario *-- SchedulingRuleInterface
-    SchedulingRuleInterface <|-- BaseSchedulingRule
+    SchedulingRuleInterface <|-- BaseRule
     RuleFactory ..> SchedulingRuleInterface : creates
     SequentialSolver --> HospitalScenario
     SequentialSolver ..> Schedule : builds
     WorkerProcess --> SequentialSolver
     ParallelCoordinator *-- WorkerProcess
-    ConsoleController --> ParallelCoordinator
+    ConsoleApp --> ParallelCoordinator
 ```
 
 ### 3.3 UML komponentový a deployment diagram (Deployment & Component Diagram)
@@ -337,7 +335,7 @@ Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vl�
 
 ### 5.2 Závislosti a použité knihovny
 - **Knihovny třetích stran pro běh aplikace:** **Žádné (0 externích závislostí).**
-- **Standardní knihovna Pythonu 3 (testováno na Python 3.13):** `os`, `sys`, `time`, `datetime`, `json`, `csv`, `shutil`, `multiprocessing`, `threading`, `queue`, `unittest`.
+- **Standardní knihovna Pythonu 3 (testováno na Python 3.13):** `os`, `sys`, `time`, `datetime`, `json`, `shutil`, `multiprocessing`, `threading`, `queue`, `unittest`.
 - **Vývojový nástroj pro měření pokrytí testů:** `coverage` (verze `7.17`, volitelný jen pro vývojáře).
 
 ---
@@ -384,11 +382,11 @@ Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vl�
    ```
 2. Spusťte aplikaci zcela bez IDE dvojklikem na **`bin\run.bat`** (případně příkazem `python src\main.py`).
 3. **Zadání slovní úlohy a interaktivní řízení:**
-   - Přes **`[9]`** načtete připravený scénář z `config/`, uložíte šablonu JSON pro úpravu v běžném textovém editoru (např. Poznámkový blok) nebo stiskem **`[9] -> [1]`** živě znovu načtete upravený JSON soubor i během běžícího výpočtu s nabídkou okamžitého přepočtu.
-   - Přes **`[10]`** zobrazíte detail aktuálního scénáře, lékařů, pravidel i etických upozornění.
+   - Přes **`[9]`** načtete připravený scénář z `config/`, zadáte cestu k vlastnímu JSON souboru nebo stiskem **`[9] -> [1]`** živě znovu načtete upravený JSON soubor i během běžícího výpočtu s nabídkou okamžitého restartu.
+   - Přes **`[10]`** zobrazíte detail aktuálního scénáře, aktivní pravidla a poslední záznamy z crash-safe logu.
    - Přes **`[8]`** nastavíte počet procesů a režim (`UNLIMITED`, `LIMIT`, `TIMEOUT`).
-   - Přes **`[1] START`**, **`[2] STATUS`**, **`[3] PAUSE`**, **`[4] RESUME`**, **`[5] RESTART`**, **`[6] STOP`**, **`[12] Živé sledování`** a **`[0] EXIT`** plně řídíte paralelní výpočet.
-   - Přes **`[7]`** zobrazíte kalendářní rozpis pro lékaře a exportujete jej do `TXT`, `CSV` nebo `JSON`.
+   - Přes **`[1] START`**, **`[2] STATUS`**, **`[3] PAUSE`**, **`[4] RESUME`**, **`[5] RESTART`**, **`[6] STOP`** a **`[0] EXIT`** plně řídíte paralelní výpočet.
+   - Přes **`[7]`** zobrazíte kalendářní rozpis pro lékaře a exportujete jej do `TXT` nebo `JSON`.
 4. Stručný přehled příkazů obsahuje kořenový soubor [`README.md`](../README.md).
 
 ---
@@ -408,7 +406,7 @@ Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vl�
 ## 10. Ověření, testování a validace
 
 ### 10.1 Automatizované unit a integrační testy (`unittest`) a pokrytí (`coverage`)
-Sada **19 automatizovaných testů** pokrývajících všechny vrstvy i všech 5 vzorových scénářů `VO1`–`R5X` ve složce `/test` (spouštěná přes `bin\run_tests.bat`) dosahuje při měření nástrojem `coverage` (`python -m coverage run --source=src -m unittest discover -s test`) celkového pokrytí **90 %** celého balíčku `src` (jádro modelu, pravidel, sekvenčního řešiče, paralelního koordinátoru, úložiště i `main.py` dosahuje **88–100 %**).
+Sada automatizovaných testů ve složce `/test` (`test_core.py`, `test_parallel_and_app.py`, spouštěná přes `bin\run_tests.bat`) pokrývá doménový model, rozhraní `SchedulingRuleInterface`, všech 6 pravidel, všech 5 vzorových scénářů `VO1`–`R5X`, paralelní synchronizaci (`UNLIMITED`, `LIMIT`, `TIMEOUT`, `PAUSE`/`RESUME`, `STOP`, `INFEASIBLE`), binární zámek `lock.dat`, crash-safe log, export i konzolové rozhraní s celkovým pokrytím **82 %** (`model` 91 %, `rules` 92 %, `solver` 94 %, `storage` 89 %).
 
 ### 10.2 Výsledky ověření na všech 5 referenčních scénářích
 
@@ -432,7 +430,8 @@ Sada **19 automatizovaných testů** pokrývajících všechny vrstvy i všech 5
 - `v0.5.0` – Binární zámek `lock.dat`, JSON konfigurace `VO1`–`R5X`, exportéry `TXT/CSV/JSON`, konzolové UI a `.bat` skripty.
 - `v1.0.0` – Kompletní dokumentace, UML diagramy a měření pokrytí testy.
 - `v1.1.0` – Živá změna požadavků za běhu výpočtu, detekce protichůdných/neetických pravidel, 64bitové dávkové čítače řešení a živé sledování postupu.
-- `v1.2.0` – Refaktoring a zeštíhlení kódu (odstranění duplicit přes `BaseSchedulingRule` a společný `ensure_directory`, sloučení sdílených IPC kanálů, nahrazení zdlouhavého klikacího průvodce okamžitým živým znovunačtením JSON konfigurace za běhu, pokrytí testů 90 %).
+- `v1.2.0` – Refaktoring a zeštíhlení kódu (odstranění duplicit, živé znovunačtení JSON).
+- `v1.3.0` – Radikální zjednodušení na 6 čistých modulů v `src/` (~1 676 řádků) a 2 testovací soubory v `test/` (celkem 1 932 řádků Python kódu) při zachování 100 % povinných funkcí zadání.
 
 ### 11.2 Známá omezení aplikace
 1. **Exponenciální velikost stavového prostoru v režimu `UNLIMITED`:** U velkých nemocnic (např. 10 lékařů na 28 dnů) existují miliardy platných rozpisů, takže úplné prohledání celého prostoru v režimu `UNLIMITED` není v reálném čase dokončitelné – k tomu slouží režimy `LIMIT N` a `TIMEOUT X`.
