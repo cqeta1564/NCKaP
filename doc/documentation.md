@@ -10,7 +10,7 @@
 - **Název školy:** Střední průmyslová škola elektrotechnická, Praha 2, Ječná 30
 - **Předmět a charakter díla:** Školní projekt vypracovaný v rámci předmětu **Programové vybavení (PV)** ve 4. ročníku (školní rok 2026/2027)
 - **Datum vypracování:** 15. prosince 2026
-- **Verze dokumentace a aplikace:** `1.4.0`
+- **Verze dokumentace a aplikace:** `1.5.0`
 
 ---
 
@@ -406,7 +406,7 @@ Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vl�
 ## 10. Ověření, testování a validace
 
 ### 10.1 Automatizované unit a integrační testy (`unittest`) a pokrytí (`coverage`)
-Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes `bin\run_tests.bat`) pokrývá doménový model, rozhraní `SchedulingRuleInterface`, všech 6 pravidel, všech 5 vzorových scénářů `VO1`–`R5X`, paralelní synchronizaci (`UNLIMITED`, `LIMIT`, `TIMEOUT`, `PAUSE`/`RESUME`, `STOP`, `INFEASIBLE`), binární zámek `lock.dat`, crash-safe log, export i konzolové rozhraní s celkovým pokrytím **84 %** (`model` 95 %, `rules` 99 %, `solver` 92 %, `storage` 86 %).
+Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes `bin\run_tests.bat`) pokrývá doménový model, rozhraní `SchedulingRuleInterface`, všech 6 pravidel, všech 5 vzorových scénářů `VO1`–`R5X`, paralelní synchronizaci (`UNLIMITED`, `LIMIT`, `TIMEOUT`, `PAUSE`/`RESUME`, `STOP`, `INFEASIBLE`), binární zámek `lock.dat`, crash-safe log, export i konzolové rozhraní s celkovým pokrytím **85 %** (`model` 95 %, `rules` 95 %, `solver` 93 %, `storage` 84 %, `parallel` 81 %).
 
 ### 10.2 Výsledky ověření na všech 5 referenčních scénářích
 
@@ -432,7 +432,8 @@ Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes 
 - `v1.1.0` – Živá změna požadavků za běhu výpočtu, detekce protichůdných/neetických pravidel, 64bitové dávkové čítače řešení a živé sledování postupu.
 - `v1.2.0` – Refaktoring a zeštíhlení kódu (odstranění duplicit, živé znovunačtení JSON).
 - `v1.3.0` – Zjednodušení na 6 modulů v `src/` a 2 testovací soubory v `test/`.
-- `v1.4.0` – Finální minimalistická podoba: 836 výkonných příkazů (927 řádků čistého kódu) v `src/` a 192 řádků v `test/test_all.py`, pokrytí testů 84 %, maximální čitelnost pro ústní obhajobu kódu.
+- `v1.4.0` – Minimalistická 6modulová podoba a sjednocené testy v `test/test_all.py`.
+- `v1.5.0` – Přepis do naprosto přímočarého Pythonu bez `lambda`, comprehensions a vnořených funkcí (čisté `for`/`while`/`if` smyčky, pokrytí testů 85 %) pro snadnou ústní obhajobu každého řádku.
 
 ### 11.2 Známá omezení aplikace
 1. **Exponenciální velikost stavového prostoru v režimu `UNLIMITED`:** U velkých nemocnic (např. 10 lékařů na 28 dnů) existují miliardy platných rozpisů, takže úplné prohledání celého prostoru v režimu `UNLIMITED` není v reálném čase dokončitelné – k tomu slouží režimy `LIMIT N` a `TIMEOUT X`.

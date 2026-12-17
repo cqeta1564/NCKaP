@@ -1,4 +1,4 @@
-"""Vstupní bod aplikace a jednoduché interaktivní konzolové menu."""
+"""Vstupní bod aplikace a jednoduché konzolové menu."""
 
 import os
 import sys
@@ -19,7 +19,7 @@ MENU_TEXT = (
 
 
 def read_integer(prompt: str, minimum: int, maximum: int, input_function=input, output_function=print) -> int:
-    """Opakovaně načítá celé číslo v zadaném rozsahu pomocí try/except."""
+    """Opakovaně načítá celé číslo v zadaném rozsahu bez pádu při chybném vstupu."""
     while True:
         raw = input_function(f"{prompt} ({minimum}..{maximum}): ").lstrip("\ufeff").strip()
         try:
@@ -32,7 +32,7 @@ def read_integer(prompt: str, minimum: int, maximum: int, input_function=input, 
 
 
 def read_choice(prompt: str, options: tuple, input_function=input, output_function=print) -> str:
-    """Opakovaně načítá volbu z povolených textových možností."""
+    """Opakovaně načítá volbu z povolených možností."""
     hint = "/".join(options)
     while True:
         raw = input_function(f"{prompt} ({hint}): ").lstrip("\ufeff").strip().upper()
@@ -43,7 +43,7 @@ def read_choice(prompt: str, options: tuple, input_function=input, output_functi
 
 def run_console_loop(coordinator: ParallelCoordinator, scenario: HospitalScenario,
                      scenario_path, input_function=input, output_function=print):
-    """Hlavní interaktivní smyčka čekající na pokyny uživatele bez automatického startu."""
+    """Hlavní smyčka menu; po startu čeká na uživatele a nespouští výpočet sama."""
     worker_count = max(1, min(4, os.cpu_count() or 2))
     mode = MODE_UNLIMITED
     limit_count = 10
@@ -72,7 +72,8 @@ def run_console_loop(coordinator: ParallelCoordinator, scenario: HospitalScenari
             else:
                 coordinator.configure(scenario, worker_count, mode, limit_count, timeout_seconds)
                 coordinator.start()
-                output_function(coordinator.get_status()["message"] if coordinator.get_status()["status"] == "INFEASIBLE" else "Výpočet zahájen.")
+                current = coordinator.get_status()
+                output_function(current["message"] if current["status"] == "INFEASIBLE" else "Výpočet zahájen.")
         elif choice == 2:
             output_function(f"Stav: {status['status']} | Čas: {status['elapsed']:.3f} s | Nalezeno: {status['found']} (uloženo: {status['stored']})")
             for worker in status["workers"]:
@@ -93,7 +94,7 @@ def run_console_loop(coordinator: ParallelCoordinator, scenario: HospitalScenari
             if len(schedules) == 0:
                 output_function("Zatím nejsou uloženy žádné rozpisy.")
             else:
-                target_scenario = coordinator.scenario or scenario
+                target_scenario = coordinator.scenario if coordinator.scenario is not None else scenario
                 count = read_integer("Kolik rozpisů vypsat", 0, len(schedules), input_function, output_function)
                 for index in range(count):
                     output_function(f"\n--- Rozpis {index + 1} ---\n{schedules[index].format_for_doctors(target_scenario)}")
@@ -138,7 +139,7 @@ def run_console_loop(coordinator: ParallelCoordinator, scenario: HospitalScenari
 
 
 def run_application(arguments=None, lock_file_path=None, input_function=input, output_function=print) -> int:
-    """Zamkne lock.dat, načte výchozí scénář a spustí konzolovou aplikaci."""
+    """Zamkne lock.dat, načte scénář a spustí konzolovou aplikaci."""
     os.chdir(PROJECT_ROOT)
     cli_arguments = sys.argv[1:] if arguments is None else arguments
     force_unlock = "--unlock" in cli_arguments
@@ -167,7 +168,7 @@ def run_application(arguments=None, lock_file_path=None, input_function=input, o
 
 
 def main():
-    """Spouštěcí funkce aplikace."""
+    """Hlavní funkce předávající návratový kód operačnímu systému."""
     exit_code = run_application()
     if exit_code != 0:
         sys.exit(exit_code)

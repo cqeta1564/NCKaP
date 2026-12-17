@@ -1,4 +1,4 @@
-"""Rozhraní SchedulingRuleInterface, 6 skládatelných pravidel a továrna RuleFactory."""
+"""Rozhraní SchedulingRuleInterface, 6 jednoduchých pravidel a továrna RuleFactory."""
 
 from src.model import HospitalScenario, SHIFT_ANY, SHIFT_DAY, SHIFT_NIGHT, ShiftSlot
 
@@ -19,74 +19,83 @@ PAIR_REQUIRES_PARTNER = "REQUIRES_PARTNER"
 
 
 class SchedulingRuleInterface:
-    """Rozhraní (Interface) společné pro všechna pravidla plánování směn."""
+    """Rozhraní, které musí splnit každé pravidlo plánování."""
 
     def is_doctor_allowed_on_slot(self, doctor_index: int, slot: ShiftSlot, scenario: HospitalScenario) -> bool:
-        """Ověří statickou přípustnost jednoho lékaře na konkrétní směnu."""
+        """Ověří, zda daný lékař smí nastoupit na tuto směnu."""
         raise NotImplementedError("Metoda musí být implementována v potomkovi.")
 
     def is_partial_valid(self, assignments: list, slot_index: int, scenario: HospitalScenario) -> bool:
-        """Ověří platnost částečného rozpisu po obsazení směny slot_index."""
+        """Ověří, zda částečný rozpis po obsazení směny slot_index neporušuje pravidlo."""
         raise NotImplementedError("Metoda musí být implementována v potomkovi.")
 
     def is_complete_valid(self, assignments: list, scenario: HospitalScenario) -> bool:
-        """Ověří platnost kompletního rozpisu."""
+        """Ověří, zda kompletní rozpis splňuje pravidlo."""
         raise NotImplementedError("Metoda musí být implementována v potomkovi.")
 
 
 class BaseRule(SchedulingRuleInterface):
-    """Společný základ pravidel s výchozí statickou a celkovou kontrolou."""
+    """Základní třída pravidel s výchozí implementací dvou společných metod."""
 
     rule_type = ""
 
     def is_doctor_allowed_on_slot(self, doctor_index: int, slot: ShiftSlot, scenario: HospitalScenario) -> bool:
-        """Výchozí pravidlo staticky nevylučuje žádnou samostatnou směnu."""
+        """Ve výchozím stavu může lékař na každou směnu."""
         return True
 
     def is_complete_valid(self, assignments: list, scenario: HospitalScenario) -> bool:
-        """Ověří kompletní rozpis postupnou kontrolou všech směn."""
-        return all(self.is_partial_valid(assignments, index, scenario) for index in range(len(assignments)))
+        """Projde všechny směny rozpisu a ověří každou přes is_partial_valid."""
+        for slot_index in range(len(assignments)):
+            if not self.is_partial_valid(assignments, slot_index, scenario):
+                return False
+        return True
 
 
 class MaxOneShiftPerDayRule(BaseRule):
-    """Zakazuje, aby lékař sloužil denní i noční směnu v tentýž den."""
+    """Lékař nesmí sloužit denní i noční směnu v tentýž den."""
 
     rule_type = RULE_MAX_ONE_PER_DAY
 
     def __init__(self, doctor_name=None):
-        """Inicializuje pravidlo pro konkrétního lékaře nebo pro všechny (None)."""
+        """Uloží jméno lékaře (None znamená platnost pro všechny)."""
         self.doctor_name = doctor_name
 
     def is_partial_valid(self, assignments: list, slot_index: int, scenario: HospitalScenario) -> bool:
-        """Na noční směně zkontroluje, že lékař nesloužil denní směnu téhož dne."""
+        """U noční směny zkontroluje, že nikdo z lékařů nesloužil ranní směnu téhož dne."""
         if scenario.shift_slots[slot_index].shift_type != SHIFT_NIGHT:
             return True
-        target = scenario.get_doctor_index(self.doctor_name) if self.doctor_name else None
-        return not any(
-            (target is None or index == target) and index in assignments[slot_index - 1]
-            for index in assignments[slot_index]
-        )
+        target = scenario.get_doctor_index(self.doctor_name) if self.doctor_name is not None else None
+        day_doctors = assignments[slot_index - 1]
+        for doctor_index in assignments[slot_index]:
+            if target is not None and doctor_index != target:
+                continue
+            if doctor_index in day_doctors:
+                return False
+        return True
 
 
 class RestAfterNightShiftRule(BaseRule):
-    """Zakazuje nástup na denní směnu ihned po předchozí noční směně."""
+    """Po noční směně nesmí lékař následující ráno nastoupit na denní směnu."""
 
     rule_type = RULE_REST_AFTER_NIGHT
 
     def __init__(self, doctor_name=None):
-        """Inicializuje pravidlo odpočinku po noční směně."""
+        """Uloží jméno lékaře (None znamená platnost pro všechny)."""
         self.doctor_name = doctor_name
 
     def is_partial_valid(self, assignments: list, slot_index: int, scenario: HospitalScenario) -> bool:
-        """Na denní směně od 2. dne zkontroluje, že lékař nesloužil předchozí noc."""
+        """U denní směny od 2. dne zkontroluje, že lékař nesloužil předchozí noc."""
         slot = scenario.shift_slots[slot_index]
         if slot.shift_type != SHIFT_DAY or slot.day_index == 0:
             return True
-        target = scenario.get_doctor_index(self.doctor_name) if self.doctor_name else None
-        return not any(
-            (target is None or index == target) and index in assignments[slot_index - 1]
-            for index in assignments[slot_index]
-        )
+        target = scenario.get_doctor_index(self.doctor_name) if self.doctor_name is not None else None
+        previous_night = assignments[slot_index - 1]
+        for doctor_index in assignments[slot_index]:
+            if target is not None and doctor_index != target:
+                continue
+            if doctor_index in previous_night:
+                return False
+        return True
 
 
 class MaxConsecutiveRule(BaseRule):
@@ -95,13 +104,13 @@ class MaxConsecutiveRule(BaseRule):
     rule_type = RULE_MAX_CONSECUTIVE
 
     def __init__(self, max_consecutive: int, mode: str = CONSECUTIVE_WORKING_DAYS, doctor_name=None):
-        """Inicializuje limit délky souvislé řady."""
+        """Uloží maximální délku řady, sledovaný režim a volitelné jméno lékaře."""
         self.max_consecutive = max_consecutive
         self.mode = mode
         self.doctor_name = doctor_name
 
     def _worked_day(self, doctor_index: int, day_index: int, assignments: list, max_slot: int) -> bool:
-        """Zjistí, zda se daný den započítává lékaři do sledované řady."""
+        """Zjistí, zda lékař v zadaný den pracoval podle zvoleného režimu."""
         day_slot = day_index * 2
         worked_day = day_slot <= max_slot and doctor_index in assignments[day_slot]
         worked_night = day_slot + 1 <= max_slot and doctor_index in assignments[day_slot + 1]
@@ -112,13 +121,13 @@ class MaxConsecutiveRule(BaseRule):
         return worked_day or worked_night
 
     def is_partial_valid(self, assignments: list, slot_index: int, scenario: HospitalScenario) -> bool:
-        """Ověří směrem zpět od aktuálního dne, že souvislá řada nepřekročila limit."""
+        """Spočítá směrem zpět od aktuálního dne délku nepřerušené řady služeb."""
         slot = scenario.shift_slots[slot_index]
-        if (self.mode == CONSECUTIVE_NIGHT_SHIFTS and slot.shift_type != SHIFT_NIGHT) or (
-            self.mode == CONSECUTIVE_DAY_SHIFTS and slot.shift_type != SHIFT_DAY
-        ):
+        if self.mode == CONSECUTIVE_NIGHT_SHIFTS and slot.shift_type != SHIFT_NIGHT:
             return True
-        target = scenario.get_doctor_index(self.doctor_name) if self.doctor_name else None
+        if self.mode == CONSECUTIVE_DAY_SHIFTS and slot.shift_type != SHIFT_DAY:
+            return True
+        target = scenario.get_doctor_index(self.doctor_name) if self.doctor_name is not None else None
         for doctor_index in assignments[slot_index]:
             if target is not None and doctor_index != target:
                 continue
@@ -133,13 +142,13 @@ class MaxConsecutiveRule(BaseRule):
 
 
 class DoctorAvailabilityRule(BaseRule):
-    """Omezuje dostupnost lékaře podle dnů, dnů v týdnu, výjimek, směny a období."""
+    """Omezuje konkrétní dny (dovolená), dny v týdnu s výjimkami a povolený typ směny."""
 
     rule_type = RULE_DOCTOR_AVAILABILITY
 
     def __init__(self, doctor_name: str, forbidden_days=None, forbidden_weekdays=None,
                  exception_days=None, allowed_shift_type: str = SHIFT_ANY, from_day: int = 0, to_day=None):
-        """Inicializuje pravidlo dostupnosti konkrétního lékaře."""
+        """Uloží pravidlo dostupnosti jednoho lékaře."""
         self.doctor_name = doctor_name
         self.forbidden_days = set(forbidden_days or [])
         self.forbidden_weekdays = set(forbidden_weekdays or [])
@@ -149,21 +158,28 @@ class DoctorAvailabilityRule(BaseRule):
         self.to_day = to_day
 
     def is_doctor_allowed_on_slot(self, doctor_index: int, slot: ShiftSlot, scenario: HospitalScenario) -> bool:
-        """Ověří, zda daný lékař smí na tuto směnu nastoupit."""
+        """Vrátí False, pokud lékař na zadanou směnu nastoupit nesmí."""
         if doctor_index != scenario.get_doctor_index(self.doctor_name):
             return True
-        if slot.day_index < self.from_day or (self.to_day is not None and slot.day_index > self.to_day):
+        if slot.day_index < self.from_day:
+            return True
+        if self.to_day is not None and slot.day_index > self.to_day:
             return True
         if slot.day_index in self.forbidden_days:
             return False
         if slot.weekday in self.forbidden_weekdays and slot.day_index not in self.exception_days:
             return False
-        return self.allowed_shift_type == SHIFT_ANY or slot.shift_type == self.allowed_shift_type
+        if self.allowed_shift_type != SHIFT_ANY and slot.shift_type != self.allowed_shift_type:
+            return False
+        return True
 
     def is_partial_valid(self, assignments: list, slot_index: int, scenario: HospitalScenario) -> bool:
-        """Ověří dostupnost všech lékařů na aktuálně obsazené směně."""
+        """Zkontroluje dostupnost všech lékařů přiřazených na aktuální směnu."""
         slot = scenario.shift_slots[slot_index]
-        return all(self.is_doctor_allowed_on_slot(index, slot, scenario) for index in assignments[slot_index])
+        for doctor_index in assignments[slot_index]:
+            if not self.is_doctor_allowed_on_slot(doctor_index, slot, scenario):
+                return False
+        return True
 
 
 class ShiftCountLimitRule(BaseRule):
@@ -173,7 +189,7 @@ class ShiftCountLimitRule(BaseRule):
 
     def __init__(self, doctor_name=None, scope: str = SCOPE_TOTAL, shift_type: str = SHIFT_ANY,
                  min_shifts: int = 0, max_shifts=None):
-        """Inicializuje limit počtu směn."""
+        """Uloží rozsah (TOTAL/PER_WEEK), filtr typu směn a meze min/max."""
         self.doctor_name = doctor_name
         self.scope = scope
         self.shift_type = shift_type.upper()
@@ -181,82 +197,98 @@ class ShiftCountLimitRule(BaseRule):
         self.max_shifts = max_shifts
 
     def _matches(self, slot: ShiftSlot) -> bool:
-        """Zjistí, zda směna odpovídá filtrovanému typu."""
+        """Zjistí, zda se tato směna započítává do limitu."""
         return self.shift_type == SHIFT_ANY or slot.shift_type == self.shift_type
 
     def is_partial_valid(self, assignments: list, slot_index: int, scenario: HospitalScenario) -> bool:
-        """Ověří nepřekročení maxima i dosažitelnost minima v aktuálním okně."""
+        """Ověří nepřekročení maxima a zda ještě zbývá dost směn na splnění minima."""
         day_index = scenario.shift_slots[slot_index].day_index
         if self.scope == SCOPE_TOTAL:
-            window_start, window_end = 0, len(scenario.shift_slots) - 1
+            window_start = 0
+            window_end = len(scenario.shift_slots) - 1
         else:
             week_start = (day_index // 7) * 7
-            window_start, window_end = week_start * 2, min(week_start + 6, scenario.total_days - 1) * 2 + 1
+            window_start = week_start * 2
+            window_end = min(week_start + 6, scenario.total_days - 1) * 2 + 1
 
-        checked = [scenario.get_doctor_index(self.doctor_name)] if self.doctor_name else list(range(len(scenario.doctors)))
-        if self.doctor_name and self.min_shifts == 0 and checked[0] not in assignments[slot_index]:
-            return True
+        if self.doctor_name is not None:
+            checked_doctors = [scenario.get_doctor_index(self.doctor_name)]
+            if self.min_shifts == 0 and checked_doctors[0] not in assignments[slot_index]:
+                return True
+        else:
+            checked_doctors = list(range(len(scenario.doctors)))
 
-        remaining = sum(
-            1 for future_index in range(slot_index + 1, window_end + 1)
-            if scenario.shift_slots[future_index].required_doctors_count > 0 and self._matches(scenario.shift_slots[future_index])
-        ) if self.min_shifts > 0 else 0
+        remaining_slots = 0
+        if self.min_shifts > 0:
+            for future_index in range(slot_index + 1, window_end + 1):
+                slot = scenario.shift_slots[future_index]
+                if slot.required_doctors_count > 0 and self._matches(slot):
+                    remaining_slots += 1
 
-        for doctor_index in checked:
-            assigned = sum(
-                1 for past_index in range(window_start, slot_index + 1)
-                if self._matches(scenario.shift_slots[past_index]) and doctor_index in assignments[past_index]
-            )
-            if (self.max_shifts is not None and assigned > self.max_shifts) or assigned + remaining < self.min_shifts:
+        for doctor_index in checked_doctors:
+            assigned_count = 0
+            for past_index in range(window_start, slot_index + 1):
+                if self._matches(scenario.shift_slots[past_index]) and doctor_index in assignments[past_index]:
+                    assigned_count += 1
+            if self.max_shifts is not None and assigned_count > self.max_shifts:
+                return False
+            if assigned_count + remaining_slots < self.min_shifts:
                 return False
         return True
 
     def is_complete_valid(self, assignments: list, scenario: HospitalScenario) -> bool:
-        """Ověří limity na konci období nebo každého týdne."""
+        """Ověří splnění limitů na konci období nebo na konci každého týdne."""
         if self.scope == SCOPE_TOTAL:
             return self.is_partial_valid(assignments, len(assignments) - 1, scenario)
-        return all(
-            self.is_partial_valid(assignments, min(week + 6, scenario.total_days - 1) * 2 + 1, scenario)
-            for week in range(0, scenario.total_days, 7)
-        )
+        for week_start in range(0, scenario.total_days, 7):
+            end_slot = min(week_start + 6, scenario.total_days - 1) * 2 + 1
+            if not self.is_partial_valid(assignments, end_slot, scenario):
+                return False
+        return True
 
 
 class DoctorPairRule(BaseRule):
-    """Zákaz společné služby dvou lékařů nebo povinný odborný dohled kolegou."""
+    """Zákaz společné směny lékařů nebo povinný dohled zkušenějšího kolegy."""
 
     rule_type = RULE_DOCTOR_PAIR
 
     def __init__(self, mode: str, primary_doctor: str, related_doctors: list, active_weekdays=None):
-        """Inicializuje párový vztah mezi lékaři."""
+        """Uloží typ vztahu, hlavního lékaře, seznam kolegů a dny platnosti."""
         self.mode = mode
         self.primary_doctor = primary_doctor
         self.related_doctors = list(related_doctors)
         self.active_weekdays = set(range(7)) if active_weekdays is None else set(active_weekdays)
 
     def is_doctor_allowed_on_slot(self, doctor_index: int, slot: ShiftSlot, scenario: HospitalScenario) -> bool:
-        """Zakáže lékaře vyžadujícího partnera na směně určené jen pro jednoho lékaře."""
+        """Lékař vyžadující partnera nemůže sloužit sám na jednomístné směně."""
         if self.mode == PAIR_REQUIRES_PARTNER and slot.weekday in self.active_weekdays:
             if doctor_index == scenario.get_doctor_index(self.primary_doctor) and slot.required_doctors_count < 2:
                 return False
         return True
 
     def is_partial_valid(self, assignments: list, slot_index: int, scenario: HospitalScenario) -> bool:
-        """Ověří přítomnost či nepřítomnost kolegů na právě obsazené směně."""
+        """Zkontroluje přítomnost či nepřítomnost kolegů na právě obsazené směně."""
         if scenario.shift_slots[slot_index].weekday not in self.active_weekdays:
             return True
         assigned = assignments[slot_index]
         if scenario.get_doctor_index(self.primary_doctor) not in assigned:
             return True
-        partner_present = any(scenario.get_doctor_index(name) in assigned for name in self.related_doctors)
-        return (not partner_present) if self.mode == PAIR_FORBIDDEN_TOGETHER else partner_present
+        partner_present = False
+        for partner_name in self.related_doctors:
+            if scenario.get_doctor_index(partner_name) in assigned:
+                partner_present = True
+                break
+        if self.mode == PAIR_FORBIDDEN_TOGETHER:
+            return not partner_present
+        return partner_present
 
 
 class RuleFactory:
-    """Továrna (Factory Method) vytvářející pravidla z JSON konfigurace."""
+    """Továrna (Factory Method), která z JSON slovníku vytvoří správné pravidlo."""
 
     @staticmethod
     def create_rule(rule_data: dict) -> SchedulingRuleInterface:
-        """Vytvoří instanci pravidla podle klíče type."""
+        """Podle klíče type vrátí instanci konkrétní třídy pravidla."""
         rule_type = str(rule_data.get("type", "")).strip().upper()
         if rule_type == RULE_MAX_ONE_PER_DAY:
             return MaxOneShiftPerDayRule(rule_data.get("doctor_name"))
@@ -277,4 +309,4 @@ class RuleFactory:
             )
         if rule_type == RULE_DOCTOR_PAIR:
             return DoctorPairRule(rule_data["mode"], rule_data["primary_doctor"], rule_data["related_doctors"], rule_data.get("active_weekdays"))
-        raise ValueError(f"Neznámý typ pravidla: {rule_type}.")
+        raise ValueError(f"Neznámý typ pravidla: {rule_type}")

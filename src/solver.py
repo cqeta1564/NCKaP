@@ -1,11 +1,11 @@
-"""Generátor kombinací (yield) a backtracking řešič rozpisů směn."""
+"""Jednoduchý generátor kombinací (yield) a backtracking řešič rozpisů směn."""
 
 from src.model import HospitalScenario, SHIFT_ANY, Schedule
 from src.rules import RULE_DOCTOR_AVAILABILITY, RULE_MAX_ONE_PER_DAY
 
 
 def generate_combinations(items: list, selection_count: int):
-    """Generuje k-prvkové kombinace bez opakování pomocí yield."""
+    """Postupně generuje všechny k-prvkové kombinace bez opakování pomocí yield."""
     if selection_count < 0:
         raise ValueError("Počet prvků kombinace musí být nezáporný.")
     if selection_count == 0:
@@ -19,35 +19,63 @@ def generate_combinations(items: list, selection_count: int):
 
 
 class SequentialSolver:
-    """Vyhledává přípustné rozpisy prohledáváním stavového prostoru s návratem."""
+    """Vyhledává přípustné rozpisy postupným zkoušením směn s návratem (backtracking)."""
 
     def __init__(self, scenario: HospitalScenario):
-        """Předpočítá staticky dostupné lékaře pro každou směnu scénáře."""
+        """Připraví seznamy povolených lékařů pro každou směnu před začátkem hledání."""
         self._scenario = scenario
         self._doctors = scenario.doctors
         self._slots = scenario.shift_slots
         self._rules = scenario.rules
-        self._dynamic_rules = [rule for rule in self._rules if rule.rule_type != RULE_DOCTOR_AVAILABILITY]
-        self._has_preferences = any(doctor.preferred_shift_type != SHIFT_ANY for doctor in self._doctors)
-        self._allowed = [
-            [
-                doctor_index for doctor_index in range(len(self._doctors))
-                if all(rule.is_doctor_allowed_on_slot(doctor_index, slot, scenario) for rule in self._rules)
-            ]
-            for slot in self._slots
-        ]
+        self._dynamic_rules = []
+        for rule in self._rules:
+            if rule.rule_type != RULE_DOCTOR_AVAILABILITY:
+                self._dynamic_rules.append(rule)
+
+        self._has_preferences = False
+        for doctor in self._doctors:
+            if doctor.preferred_shift_type != SHIFT_ANY:
+                self._has_preferences = True
+
+        self._allowed = []
+        for slot in self._slots:
+            candidates = []
+            for doctor_index in range(len(self._doctors)):
+                if self._is_statically_allowed(doctor_index, slot):
+                    candidates.append(doctor_index)
+            self._allowed.append(candidates)
+
+        self._limit_count = None
+        self._max_stored = 100
+        self._found_count = 0
+        self._stored_schedules = []
+
+    def _is_statically_allowed(self, doctor_index: int, slot) -> bool:
+        """Ověří u všech pravidel, zda lékař na směnu vůbec smí nastoupit."""
+        for rule in self._rules:
+            if not rule.is_doctor_allowed_on_slot(doctor_index, slot, self._scenario):
+                return False
+        return True
 
     def check_feasibility(self) -> tuple:
-        """Ověří před spuštěním dostatek lékařů, atestací a denních kapacit."""
+        """Před startem rychle zjistí, zda má oddělení dost lékařů a atestací."""
         for index in range(len(self._slots)):
             slot = self._slots[index]
             candidates = self._allowed[index]
             if len(candidates) < slot.required_doctors_count:
                 return False, f"{slot}: potřeba {slot.required_doctors_count} lékařů, dostupných {len(candidates)}."
-            if not slot.are_qualifications_satisfied([self._doctors[doctor_index] for doctor_index in candidates]):
+            candidate_doctors = []
+            for doctor_index in candidates:
+                candidate_doctors.append(self._doctors[doctor_index])
+            if not slot.are_qualifications_satisfied(candidate_doctors):
                 return False, f"{slot}: dostupní lékaři nesplňují požadované atestace."
 
-        if any(rule.rule_type == RULE_MAX_ONE_PER_DAY and rule.doctor_name is None for rule in self._rules):
+        has_one_per_day = False
+        for rule in self._rules:
+            if rule.rule_type == RULE_MAX_ONE_PER_DAY and rule.doctor_name is None:
+                has_one_per_day = True
+
+        if has_one_per_day:
             for day_index in range(self._scenario.total_days):
                 day_slot = day_index * 2
                 needed = self._slots[day_slot].required_doctors_count + self._slots[day_slot + 1].required_doctors_count
@@ -57,26 +85,37 @@ class SequentialSolver:
         return True, "Předběžná kontrola proběhla úspěšně."
 
     def _order_candidates(self, slot_index: int, shift_counts: list) -> list:
-        """Seřadí dostupné lékaře podle zatížení a měkké preference směny."""
+        """Seřadí lékaře tak, aby přednost dostali nejméně vytížení s odpovídající preferencí."""
         candidates = self._allowed[slot_index]
         slot = self._slots[slot_index]
         if not self._has_preferences and slot.required_doctors_count == 1:
             return candidates
-        return sorted(
-            candidates,
-            key=lambda doctor_index: (shift_counts[doctor_index], 0 if self._doctors[doctor_index].prefers_shift(slot.shift_type) else 1, doctor_index),
-        )
+        ranked = []
+        for doctor_index in candidates:
+            penalty = 0 if self._doctors[doctor_index].prefers_shift(slot.shift_type) else 1
+            ranked.append((shift_counts[doctor_index], penalty, doctor_index))
+        ranked.sort()
+        ordered = []
+        for item in ranked:
+            ordered.append(item[2])
+        return ordered
 
     def _is_slot_valid(self, assignments: list, slot_index: int) -> bool:
-        """Ověří atestace i dynamická pravidla pro právě obsazenou směnu."""
+        """Ověří atestace i všechna dynamická pravidla pro právě obsazenou směnu."""
         slot = self._slots[slot_index]
         if len(slot.required_qualifications) > 0:
-            if not slot.are_qualifications_satisfied([self._doctors[index] for index in assignments[slot_index]]):
+            assigned_doctors = []
+            for doctor_index in assignments[slot_index]:
+                assigned_doctors.append(self._doctors[doctor_index])
+            if not slot.are_qualifications_satisfied(assigned_doctors):
                 return False
-        return all(rule.is_partial_valid(assignments, slot_index, self._scenario) for rule in self._dynamic_rules)
+        for rule in self._dynamic_rules:
+            if not rule.is_partial_valid(assignments, slot_index, self._scenario):
+                return False
+        return True
 
     def _count_shifts(self, partial: list) -> list:
-        """Spočítá dosud přidělené směny jednotlivých lékařů."""
+        """Spočítá, kolik směn má zatím každý lékař přiřazeno."""
         counts = [0] * len(self._doctors)
         for slot_doctors in partial:
             for doctor_index in slot_doctors:
@@ -84,7 +123,7 @@ class SequentialSolver:
         return counts
 
     def generate_prefixes(self, target_count: int) -> tuple:
-        """Rozvětví počáteční směny na disjunktní prefixy pro paralelní procesy."""
+        """Rozdělí začátek stromu na nezávislé prefixy pro paralelní procesy."""
         feasible, unused_reason = self.check_feasibility()
         if not feasible:
             return [], 0
@@ -105,53 +144,59 @@ class SequentialSolver:
         return prefixes, slot_index
 
     def search_from_prefix(self, prefix: list, start_slot: int, on_solution, should_stop=None):
-        """Prohledá do hloubky podstrom začínající zadaným prefixem."""
+        """Spustí backtracking do hloubky z daného prefixu."""
         assignments = list(prefix)
         shift_counts = self._count_shifts(assignments)
-        total_slots = len(self._slots)
-        if start_slot >= total_slots:
-            if all(rule.is_complete_valid(assignments, self._scenario) for rule in self._rules):
-                on_solution(assignments)
+        if start_slot >= len(self._slots):
+            for rule in self._rules:
+                if not rule.is_complete_valid(assignments, self._scenario):
+                    return
+            on_solution(assignments)
             return
+        self._backtrack(start_slot, assignments, shift_counts, on_solution, should_stop)
 
-        def backtrack(slot_index: int):
-            """Rekurzivně zkouší kombinace pro směnu slot_index."""
+    def _backtrack(self, slot_index: int, assignments: list, shift_counts: list, on_solution, should_stop):
+        """Rekurzivně zkouší kombinace lékařů pro směnu slot_index a při chybě se vrací."""
+        if should_stop is not None and should_stop():
+            return
+        required = self._slots[slot_index].required_doctors_count
+        ordered = self._order_candidates(slot_index, shift_counts)
+        for combination in generate_combinations(ordered, required):
             if should_stop is not None and should_stop():
                 return
-            ordered = self._order_candidates(slot_index, shift_counts)
-            for combination in generate_combinations(ordered, self._slots[slot_index].required_doctors_count):
-                if should_stop is not None and should_stop():
-                    return
-                normalized = tuple(sorted(combination))
-                assignments.append(normalized)
-                if self._is_slot_valid(assignments, slot_index):
-                    for doctor_index in normalized:
-                        shift_counts[doctor_index] += 1
-                    if slot_index + 1 == total_slots:
-                        on_solution(assignments)
-                    else:
-                        backtrack(slot_index + 1)
-                    for doctor_index in normalized:
-                        shift_counts[doctor_index] -= 1
-                assignments.pop()
+            normalized = tuple(sorted(combination))
+            assignments.append(normalized)
+            if self._is_slot_valid(assignments, slot_index):
+                for doctor_index in normalized:
+                    shift_counts[doctor_index] += 1
+                if slot_index + 1 == len(self._slots):
+                    on_solution(assignments)
+                else:
+                    self._backtrack(slot_index + 1, assignments, shift_counts, on_solution, should_stop)
+                for doctor_index in normalized:
+                    shift_counts[doctor_index] -= 1
+            assignments.pop()
 
-        backtrack(start_slot)
+    def _collect_solution(self, valid_assignments: list):
+        """Započítá nalezený rozpis při sekvenčním běhu a uloží jej do paměti."""
+        if self._limit_count is not None and self._found_count >= self._limit_count:
+            return
+        self._found_count += 1
+        if len(self._stored_schedules) < self._max_stored:
+            self._stored_schedules.append(Schedule(valid_assignments))
+
+    def _limit_reached(self) -> bool:
+        """Zjistí, zda už sekvenční hledání dosáhlo požadovaného limitu."""
+        return self._limit_count is not None and self._found_count >= self._limit_count
 
     def solve(self, limit_count=None, max_stored: int = 100) -> tuple:
-        """Spustí sekvenční vyhledávání rozpisů (s volitelným limitem)."""
+        """Spustí jednoduché sekvenční vyhledávání (využíváno hlavně v testech)."""
         feasible, unused_reason = self.check_feasibility()
         if not feasible:
             return [], 0
-        stored = []
-        found = [0]
-
-        def collect(valid_assignments: list):
-            """Započítá nalezené řešení a uloží jej v rámci kapacity."""
-            if limit_count is not None and found[0] >= limit_count:
-                return
-            found[0] += 1
-            if len(stored) < max_stored:
-                stored.append(Schedule(valid_assignments))
-
-        self.search_from_prefix([], 0, collect, lambda: limit_count is not None and found[0] >= limit_count)
-        return stored, found[0]
+        self._limit_count = limit_count
+        self._max_stored = max_stored
+        self._found_count = 0
+        self._stored_schedules = []
+        self.search_from_prefix([], 0, self._collect_solution, self._limit_reached)
+        return self._stored_schedules, self._found_count

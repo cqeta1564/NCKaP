@@ -1,4 +1,4 @@
-"""Automatizované unit a integrační testy celé aplikace (model, pravidla, solver, multiprocessing, I/O)."""
+"""Jednoduché unit testy všech částí aplikace (model, pravidla, solver, multiprocessing, soubory)."""
 
 import os
 import shutil
@@ -37,11 +37,28 @@ from src.solver import SequentialSolver, generate_combinations
 from src.storage import InstanceLock, export_schedules_text, load_scenario
 
 
+class FakeTerminal:
+    """Pomocná třída simulující klávesnici a obrazovku v testech."""
+
+    def __init__(self, answers: list):
+        """Uloží seznam připravených odpovědí uživatele."""
+        self.answers = list(answers)
+        self.outputs = []
+
+    def read(self, prompt: str) -> str:
+        """Vrátí další připravený řádek vstupu."""
+        return self.answers.pop(0)
+
+    def write(self, text: str):
+        """Uloží vypsaný řádek pro následnou kontrolu v testu."""
+        self.outputs.append(text)
+
+
 class TestHospitalScheduler(unittest.TestCase):
-    """Ověřuje všechny klíčové části aplikace včetně 5 scénářů VO1-R5X a paralelního enginu."""
+    """Ověřuje doménový model, pravidla, scénáře VO1-R5X, paralelismus, zámek i UI."""
 
     def setUp(self):
-        """Vytvoří dočasný pracovní adresář pro testovací logy a výstupy."""
+        """Vytvoří dočasný adresář pro logy a výstupy testů."""
         self.work_directory = os.path.join("output", "test_temp")
         if os.path.isdir(self.work_directory):
             shutil.rmtree(self.work_directory)
@@ -50,12 +67,12 @@ class TestHospitalScheduler(unittest.TestCase):
         os.mkdir(self.work_directory)
 
     def tearDown(self):
-        """Odstraní dočasný pracovní adresář."""
+        """Uklidí dočasný adresář po testu."""
         if os.path.isdir(self.work_directory):
             shutil.rmtree(self.work_directory)
 
     def test_model_rules_and_combinations(self):
-        """Ověří model, rozhraní SchedulingRuleInterface, všech 6 pravidel, RuleFactory a kombinace."""
+        """Ověří model, SchedulingRuleInterface, všech 6 pravidel, RuleFactory a kombinace."""
         surgeon = Doctor("  Gabriela ", ["Chirurgie"], "night")
         self.assertEqual(surgeon.name, "Gabriela")
         self.assertTrue(surgeon.has_qualification("chirurgie"))
@@ -95,27 +112,28 @@ class TestHospitalScheduler(unittest.TestCase):
             list(generate_combinations(["A"], -1))
 
     def test_all_five_moodle_scenarios(self):
-        """Ověří načtení a správné vyřešení všech 5 vzorových JSON scénářů VO1 až R5X."""
-        for filename, limit_count, expected_count in (
+        """Ověří načtení a správné vyřešení všech 5 JSON scénářů VO1 až R5X."""
+        cases = (
             ("vo1_simple.json", None, 4),
             ("vt2_availability.json", 30, 30),
             ("vu3_qualifications.json", 10, 10),
             ("o4v_four_weeks.json", 1, 1),
             ("r5x_shortage.json", None, 0),
-        ):
+        )
+        for filename, limit_count, expected_count in cases:
             scenario = load_scenario(os.path.join("config", filename))
             schedules, found_count = SequentialSolver(scenario).solve(limit_count=limit_count)
             self.assertEqual(found_count, expected_count)
             self.assertEqual(len(schedules), len(set(schedules)))
             for schedule in schedules:
-                self.assertTrue(all(rule.is_complete_valid(list(schedule.assignments), scenario) for rule in scenario.rules))
+                for rule in scenario.rules:
+                    self.assertTrue(rule.is_complete_valid(list(schedule.assignments), scenario))
 
     def test_parallel_modes_and_controls(self):
         """Ověří paralelní UNLIMITED bez duplicit, LIMIT, PAUSE/RESUME, STOP, TIMEOUT, INFEASIBLE a log."""
-        medium = HospitalScenario(
-            "Paralelní", 3, [Doctor(name) for name in ("Adam", "Barbora", "Cyril", "David")],
-            rules=[MaxOneShiftPerDayRule(), RestAfterNightShiftRule(), DoctorAvailabilityRule("Cyril", allowed_shift_type=SHIFT_NIGHT)],
-        )
+        doctors = [Doctor("Adam"), Doctor("Barbora"), Doctor("Cyril"), Doctor("David")]
+        rules = [MaxOneShiftPerDayRule(), RestAfterNightShiftRule(), DoctorAvailabilityRule("Cyril", allowed_shift_type=SHIFT_NIGHT)]
+        medium = HospitalScenario("Paralelní", 3, doctors, rules=rules)
         sequential_schedules, sequential_count = SequentialSolver(medium).solve(max_stored=5000)
 
         coordinator = ParallelCoordinator(self.work_directory)
@@ -132,10 +150,8 @@ class TestHospitalScheduler(unittest.TestCase):
         self.assertTrue(coordinator.wait_until_finished(timeout=15.0))
         self.assertEqual(coordinator.get_status()["found"], 7)
 
-        large = HospitalScenario(
-            "Velký", 7, [Doctor(name) for name in ("Adam", "Barbora", "Cyril", "David", "Eva", "Filip")],
-            0, 2, 2, 2, 2, rules=[MaxOneShiftPerDayRule()],
-        )
+        six_doctors = [Doctor("Adam"), Doctor("Barbora"), Doctor("Cyril"), Doctor("David"), Doctor("Eva"), Doctor("Filip")]
+        large = HospitalScenario("Velký", 7, six_doctors, 0, 2, 2, 2, 2, rules=[MaxOneShiftPerDayRule()])
         coordinator.configure(large, worker_count=2, mode=MODE_UNLIMITED, max_stored=20)
         coordinator.start()
         time.sleep(0.2)
@@ -155,13 +171,14 @@ class TestHospitalScheduler(unittest.TestCase):
         self.assertEqual(coordinator.get_status()["status"], STATUS_INFEASIBLE)
 
     def test_lock_export_and_application(self):
-        """Ověří binární lock.dat, export TXT, validaci vstupů i spuštění aplikace."""
+        """Ověří binární zámek lock.dat, TXT export, validaci vstupů i spuštění aplikace."""
         lock_path = os.path.join(self.work_directory, "lock.dat")
         first_lock = InstanceLock(lock_path)
         second_lock = InstanceLock(lock_path)
         self.assertTrue(first_lock.acquire())
         self.assertFalse(second_lock.acquire())
-        self.assertEqual(run_application([], lock_path, output_function=lambda unused_text: None), 1)
+        blocked_terminal = FakeTerminal([])
+        self.assertEqual(run_application([], lock_path, blocked_terminal.read, blocked_terminal.write), 1)
         first_lock.release()
         self.assertTrue(second_lock.acquire(force_unlock=True))
         second_lock.release()
@@ -172,20 +189,19 @@ class TestHospitalScheduler(unittest.TestCase):
         export_schedules_text(schedules, vo1, txt_path)
         self.assertTrue(os.path.isfile(txt_path))
 
-        entries = iter(["abc", "5", "bad", "LIMIT"])
-        self.assertEqual(read_integer("Číslo", 1, 10, lambda unused_prompt: next(entries), lambda unused_text: None), 5)
-        self.assertEqual(read_choice("Režim", ("UNLIMITED", "LIMIT"), lambda unused_prompt: next(entries), lambda unused_text: None), "LIMIT")
+        input_terminal = FakeTerminal(["abc", "5", "bad", "LIMIT"])
+        self.assertEqual(read_integer("Číslo", 1, 10, input_terminal.read, input_terminal.write), 5)
+        self.assertEqual(read_choice("Režim", ("UNLIMITED", "LIMIT"), input_terminal.read, input_terminal.write), "LIMIT")
 
-        commands = iter(["2", "1", "2", "10", "0"])
-        outputs = []
+        app_terminal = FakeTerminal(["2", "1", "2", "10", "0"])
         code = run_application(
             ["--unlock", "--config", os.path.join("config", "vo1_simple.json")],
             lock_path,
-            lambda unused_prompt: next(commands),
-            lambda text: outputs.append(text),
+            app_terminal.read,
+            app_terminal.write,
         )
         self.assertEqual(code, 0)
-        self.assertIn("čistě ukončena", "\n".join(outputs))
+        self.assertIn("čistě ukončena", "\n".join(app_terminal.outputs))
 
 
 if __name__ == "__main__":
