@@ -10,7 +10,7 @@
 - **Název školy:** Střední průmyslová škola elektrotechnická, Praha 2, Ječná 30
 - **Předmět a charakter díla:** Školní projekt vypracovaný v rámci předmětu **Programové vybavení (PV)** ve 4. ročníku (školní rok 2026/2027)
 - **Datum vypracování:** 15. prosince 2026
-- **Verze dokumentace a aplikace:** `1.5.0`
+- **Verze dokumentace a aplikace:** `1.6.0`
 
 ---
 
@@ -66,12 +66,12 @@ flowchart LR
 ## 3. Architektura aplikace a návrhové vzory (Strukturální UML diagramy)
 
 Aplikace je záměrně navržena minimalisticky a přehledně v **6 logických modulech** přímo ve složce `src/` podle principu jediné odpovědnosti (**SRP**):
-- `src/model.py` – doménové entity (`Doctor`, `ShiftSlot`, `HospitalScenario`, `Schedule`),
-- `src/rules.py` – rozhraní pravidel `SchedulingRuleInterface`, společný základ `BaseRule`, 6 konkrétních tříd pravidel a továrna `RuleFactory`,
-- `src/solver.py` – kombinatorický generátor `generate_combinations` (`yield`) a sekvenční backtracking řešič `SequentialSolver`,
+- `src/model.py` – doménové třídy `Doctor`, `HospitalScenario` a funkce `format_schedule`,
+- `src/rules.py` – rozhraní `SchedulingRuleInterface`, 6 konkrétních tříd pravidel a tovární funkce `create_rule`,
+- `src/solver.py` – generátor kombinací `generate_combinations` (`yield`), předběžná kontrola proveditelnosti, generátor prefixů a rekurzivní funkce `backtrack`,
 - `src/parallel.py` – paralelní OS proces `WorkerProcess` a koordinátor `ParallelCoordinator`,
-- `src/storage.py` – `ActivityLogger` (`flush()` + `Lock`), binární zámek `InstanceLock` (`lock.dat`), načítání JSON konfigurací a export do `TXT`,
-- `src/main.py` – validované funkce `read_integer`/`read_choice`, interaktivní konzolová smyčka `run_console_loop` a vstupní bod `main()`.
+- `src/storage.py` – `ActivityLogger` (`flush()` + `Lock`), binární zámek `InstanceLock` (`lock.dat`) a načítání JSON scénářů,
+- `src/main.py` – validované funkce `read_integer`/`read_choice`, interaktivní konzolová smyčka `run_console_loop` a vstupní bod `run_application`.
 
 ### 3.1 Použité návrhové vzory
 1. **Polymorfní rozhraní / Strategy (`SchedulingRuleInterface`):** Každé pravidlo zapouzdřuje vlastní validační a ořezávací algoritmus za jednotným rozhraním (implementovaným v Pythonu přes `NotImplementedError`).
@@ -406,7 +406,7 @@ Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vl�
 ## 10. Ověření, testování a validace
 
 ### 10.1 Automatizované unit a integrační testy (`unittest`) a pokrytí (`coverage`)
-Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes `bin\run_tests.bat`) pokrývá doménový model, rozhraní `SchedulingRuleInterface`, všech 6 pravidel, všech 5 vzorových scénářů `VO1`–`R5X`, paralelní synchronizaci (`UNLIMITED`, `LIMIT`, `TIMEOUT`, `PAUSE`/`RESUME`, `STOP`, `INFEASIBLE`), binární zámek `lock.dat`, crash-safe log, export i konzolové rozhraní s celkovým pokrytím **85 %** (`model` 95 %, `rules` 95 %, `solver` 93 %, `storage` 84 %, `parallel` 81 %).
+Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes `bin\run_tests.bat`) pokrývá doménový model, rozhraní `SchedulingRuleInterface`, všech 6 pravidel, paralelní vyřešení všech 5 vzorových scénářů `VO1`–`R5X`, synchronizaci (`UNLIMITED`, `LIMIT`, `TIMEOUT`, `PAUSE`/`RESUME`, `STOP`, `INFEASIBLE`), binární zámek `lock.dat`, crash-safe log i konzolové rozhraní s celkovým pokrytím **83 %** (`model` 99 %, `rules` 96 %, `storage` 87 %, `solver` 81 %, `parallel` 80 %) nad **771 výkonnými příkazy** v `src/`.
 
 ### 10.2 Výsledky ověření na všech 5 referenčních scénářích
 
@@ -433,7 +433,8 @@ Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes 
 - `v1.2.0` – Refaktoring a zeštíhlení kódu (odstranění duplicit, živé znovunačtení JSON).
 - `v1.3.0` – Zjednodušení na 6 modulů v `src/` a 2 testovací soubory v `test/`.
 - `v1.4.0` – Minimalistická 6modulová podoba a sjednocené testy v `test/test_all.py`.
-- `v1.5.0` – Přepis do naprosto přímočarého Pythonu bez `lambda`, comprehensions a vnořených funkcí (čisté `for`/`while`/`if` smyčky, pokrytí testů 85 %) pro snadnou ústní obhajobu každého řádku.
+- `v1.5.0` – Přepis do přímočarého Pythonu bez `lambda`, comprehensions a vnořených funkcí.
+- `v1.6.0` – Finální nejjednodušší verze (771 výkonných příkazů / 811 řádků čistého kódu v `src/`, 99 řádků kódu v `test/test_all.py`, odstranění zbytečných mezi-tříd při plném zachování všech funkcí a testů `VO1`–`R5X`).
 
 ### 11.2 Známá omezení aplikace
 1. **Exponenciální velikost stavového prostoru v režimu `UNLIMITED`:** U velkých nemocnic (např. 10 lékařů na 28 dnů) existují miliardy platných rozpisů, takže úplné prohledání celého prostoru v režimu `UNLIMITED` není v reálném čase dokončitelné – k tomu slouží režimy `LIMIT N` a `TIMEOUT X`.
