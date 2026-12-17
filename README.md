@@ -34,10 +34,10 @@ Po startu aplikace **sama nespouští výpočet** – čeká na pokyn uživatele
 | `4` | **RESUME** | Obnoví pozastavený výpočet přesně z místa přerušení. |
 | `5` | **RESTART** | Ukončí stávající výpočet a zahájí jej znovu od začátku. |
 | `6` | **STOP** | Čistě ukončí běžící výpočet bez zavření aplikace. |
-| `7` | **Výsledky a export** | Vypíše přehledný rozpis směn se souhrnem služeb lékařů a umožní export do `TXT` nebo `JSON` ve složce `output/`. |
+| `7` | **Výsledky a export** | Vypíše přehledný rozpis směn se souhrnem služeb lékařů a umožní uložení do `output/rozpis.txt`. |
 | `8` | **Režim a procesy** | Nastavení počtu procesů a režimu (`UNLIMITED`, `LIMIT`, `TIMEOUT`) i za běhu s nabídkou restartu. |
 | `9` | **JSON scénáře** | Znovunačtení aktuálního JSON souboru po úpravě na disku (i za běhu) nebo výběr jiného scénáře z `config/`. |
-| `10` | **Detail a LOG** | Vypíše lékaře, aktivní pravidla scénáře a poslední záznamy z crash-safe logu (`logs/activity_*.log`). |
+| `10` | **LOG** | Vypíše posledních 20 záznamů z crash-safe logu procesů a vláken (`logs/activity_*.log`). |
 | `0` | **EXIT** | Bezodkladně ukončí všechny procesy, uvolní `lock.dat` a zavře aplikaci. |
 
 ---
@@ -48,6 +48,6 @@ Po startu aplikace **sama nespouští výpočet** – čeká na pokyn uživatele
 - `/config` – nastavení `app_settings.json` a 5 vzorových scénářů (`vo1_simple.json` až `r5x_shortage.json`)
 - `/doc` – projektová dokumentace ([`doc/documentation.md`](doc/documentation.md))
 - `/logs` – crash-safe logy činnosti procesů a vláken (`flush()`)
-- `/output` – exportované rozpisy směn (`TXT`, `JSON`)
+- `/output` – exportované rozpisy směn (`output/rozpis.txt`)
 - `/src` – 6 přehledných modulů: `model.py`, `rules.py`, `solver.py`, `parallel.py`, `storage.py`, `main.py`
-- `/test` – automatizované testy (`test_core.py`, `test_parallel_and_app.py`)
+- `/test` – automatizované unit a integrační testy (`test_all.py`)

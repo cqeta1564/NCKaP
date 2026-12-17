@@ -1,4 +1,4 @@
-"""Hlavní vstupní bod aplikace, validované načítání vstupů a interaktivní konzolové rozhraní."""
+"""Vstupní bod aplikace a jednoduché interaktivní konzolové menu."""
 
 import os
 import sys
@@ -8,264 +8,144 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from src.model import Doctor, HospitalScenario
-from src.parallel import ALLOWED_MODES, MODE_LIMIT, MODE_TIMEOUT, ParallelCoordinator
+from src.parallel import ALLOWED_MODES, MODE_LIMIT, MODE_TIMEOUT, MODE_UNLIMITED, ParallelCoordinator
 from src.rules import MaxOneShiftPerDayRule
-from src.storage import InstanceLock, export_schedules, list_scenario_files, load_app_settings, load_scenario
+from src.storage import InstanceLock, export_schedules_text, list_scenario_files, load_scenario
 
 MENU_TEXT = (
-    " [1] START  [2] STATUS  [3] PAUSE  [4] RESUME  [5] RESTART  [6] STOP\n"
-    " [7] Výsledky a export (TXT/JSON)  [8] Nastavit režim a počet procesů\n"
-    " [9] Načíst / znovu načíst JSON scénář  [10] Detail scénáře a LOG  [0] EXIT"
+    "[1] START  [2] STATUS  [3] PAUSE  [4] RESUME  [5] RESTART  [6] STOP\n"
+    "[7] Výsledky a TXT export  [8] Režim a procesy  [9] Načíst/reload JSON  [10] LOG  [0] EXIT"
 )
 
 
-class InputReader:
-    """Bezpečně načítá a validuje uživatelské vstupy v cyklu pomocí try/except."""
-
-    def __init__(self, input_function=input, output_function=print):
-        """Inicializuje čtečku vstupů s funkcemi pro čtení a výpis."""
-        self._input = input_function
-        self._output = output_function
-
-    def _raw(self, prompt: str) -> str:
-        """Načte řádek vstupu bez případného BOM znaku a okolních mezer."""
-        return self._input(prompt).lstrip("\ufeff").strip()
-
-    def read_text(self, prompt: str, default_value=None) -> str:
-        """Opakovaně načítá neprázdný textový řetězec."""
-        suffix = f" [{default_value}]: " if default_value is not None else ": "
-        while True:
-            value = self._raw(prompt + suffix)
-            if len(value) == 0 and default_value is not None:
-                return str(default_value)
-            if len(value) > 0:
-                return value
-            self._output("Chyba: Hodnota nesmí být prázdná.")
-
-    def read_integer(self, prompt: str, minimum: int, maximum: int, default_value=None) -> int:
-        """Opakovaně načítá celé číslo v zadaném rozsahu."""
-        suffix = f" [{default_value}]: " if default_value is not None else ": "
-        while True:
-            value = self._raw(prompt + suffix)
-            if len(value) == 0 and default_value is not None:
-                return int(default_value)
-            try:
-                parsed = int(value)
-                if minimum <= parsed <= maximum:
-                    return parsed
-                self._output(f"Chyba: Zadejte číslo od {minimum} do {maximum}.")
-            except ValueError:
-                self._output("Chyba: Zadejte platné celé číslo.")
-
-    def read_positive_float(self, prompt: str, default_value=None) -> float:
-        """Opakovaně načítá kladné desetinné číslo."""
-        suffix = f" [{default_value}]: " if default_value is not None else ": "
-        while True:
-            value = self._raw(prompt + suffix).replace(",", ".")
-            if len(value) == 0 and default_value is not None:
-                return float(default_value)
-            try:
-                parsed = float(value)
-                if parsed > 0.0:
-                    return parsed
-                self._output("Chyba: Hodnota musí být větší než 0.")
-            except ValueError:
-                self._output("Chyba: Zadejte platné kladné číslo.")
-
-    def read_choice(self, prompt: str, options: tuple, default_value=None) -> str:
-        """Opakovaně načítá volbu z povolené n-tice hodnot."""
-        hint = "/".join(options)
-        default_hint = f" [{default_value}]" if default_value is not None else ""
-        while True:
-            value = self._raw(f"{prompt} ({hint}){default_hint}: ").upper()
-            if len(value) == 0 and default_value is not None:
-                return str(default_value).upper()
-            if value in options:
-                return value
-            self._output(f"Chyba: Povolené možnosti: {hint}.")
-
-
-class ConsoleApp:
-    """Interaktivní konzolové rozhraní pro ovládání paralelního plánovače za běhu."""
-
-    def __init__(self, coordinator: ParallelCoordinator, scenario: HospitalScenario,
-                 settings: dict, reader: InputReader, output_function=print, scenario_path=None):
-        """Inicializuje aplikaci s koordinátorem, načteným scénářem a nastavením."""
-        self._coordinator = coordinator
-        self._scenario = scenario
-        self._scenario_path = scenario_path
-        self._settings = dict(settings)
-        self._reader = reader
-        self._output = output_function
-
-    def run(self):
-        """Spustí hlavní interaktivní smyčku bez automatického startu výpočtu."""
-        self._output("=== PLÁNOVÁNÍ SMĚN V NEMOCNICI (multiprocessing) ===")
-        self._output("Připraveno. Výpočet se spouští až pokynem [1] START.")
-        actions = {
-            1: self._start, 2: self._status, 3: self._pause, 4: self._resume,
-            5: self._restart, 6: self._stop, 7: self._results,
-            8: self._configure, 9: self._load_json, 10: self._details_and_log,
-        }
-        while True:
-            status = self._coordinator.get_status()
-            self._output(
-                f"\nScénář: {self._scenario.hospital_name} ({self._scenario.total_days} dnů, {len(self._scenario.doctors)} lékařů) "
-                f"| Procesy: {self._settings['worker_count']} | Režim: {self._settings['mode']}\n"
-                f"Stav: {status['status']} | Nalezeno: {status['found_count']} | Čas: {status['elapsed_seconds']:.2f} s\n{MENU_TEXT}"
-            )
-            try:
-                choice = self._reader.read_integer("Volba", 0, 10)
-            except (EOFError, KeyboardInterrupt):
-                self._coordinator.stop()
-                break
-            if choice == 0:
-                self._coordinator.stop()
-                self._output("Aplikace byla čistě ukončena.")
-                break
-            actions[choice]()
-
-    def _apply_config(self):
-        """Přenese aktuální scénář a nastavení běhu do koordinátoru."""
-        self._coordinator.configure(
-            self._scenario, self._settings["worker_count"], self._settings["mode"],
-            self._settings["limit_count"], self._settings["timeout_seconds"], self._settings["max_stored_schedules"],
-        )
-
-    def _restart_if_active(self):
-        """Při změně parametrů během výpočtu nabídne okamžitý restart."""
-        if self._coordinator.is_active() and self._reader.read_choice("Restartovat výpočet s novým nastavením?", ("A", "N"), "A") == "A":
-            self._restart()
-
-    def _start(self):
-        """Zahájí paralelní výpočet na pozadí."""
-        if self._coordinator.is_active():
-            self._output("Výpočet již běží nebo je pozastaven.")
-            return
-        self._apply_config()
-        self._coordinator.start()
-        status = self._coordinator.get_status()
-        self._output(status["feasibility_message"] if status["status"] == "INFEASIBLE" else "Paralelní výpočet zahájen.")
-
-    def _status(self):
-        """Vypíše souhrnný stav výpočtu i telemetrii jednotlivých procesů."""
-        status = self._coordinator.get_status()
-        self._output(
-            f"\nStav: {status['status']} | Čas: {status['elapsed_seconds']:.3f} s | "
-            f"Nalezeno: {status['found_count']} (uloženo: {status['stored_schedules_count']}) | "
-            f"Úlohy: {status['completed_tasks']}/{status['total_tasks']} | Uzly: {status['total_visited_nodes']}"
-        )
-        for worker in status["workers"]:
-            self._output(
-                f"  {worker['worker_name']} | PID={worker['pid']} | {worker['state']:10s} | "
-                f"Úloha={worker['current_task']} | Uzly={worker['visited_nodes']} | Nalezeno={worker['found_schedules']}"
-            )
-
-    def _pause(self):
-        """Pozastaví výpočetní procesy."""
-        self._output("Výpočet pozastaven." if self._coordinator.pause() else "Žádný výpočet neběží.")
-
-    def _resume(self):
-        """Obnoví pozastavený výpočet."""
-        self._output("Výpočet obnoven." if self._coordinator.resume() else "Výpočet není pozastaven.")
-
-    def _restart(self):
-        """Zastaví stávající výpočet a spustí jej od začátku."""
-        if self._coordinator.is_active():
-            self._coordinator.stop()
-        self._apply_config()
-        self._coordinator.start()
-        self._output("Výpočet restartován.")
-
-    def _stop(self):
-        """Zastaví probíhající výpočet bez ukončení aplikace."""
-        self._output("Výpočet zastaven." if self._coordinator.stop() else "Žádný výpočet neběží.")
-
-    def _results(self):
-        """Zobrazí nalezené rozpisy pro lékaře a volitelně je uloží do souboru."""
-        schedules = self._coordinator.get_collected_schedules()
-        if len(schedules) == 0:
-            self._output("Zatím nejsou k dispozici žádné uložené rozpisy.")
-            return
-        result_scenario = self._coordinator.scenario if self._coordinator.scenario is not None else self._scenario
-        count = self._reader.read_integer(f"Kolik rozpisů vypsat (0..{len(schedules)})", 0, len(schedules), 1)
-        for index in range(count):
-            self._output(f"\n--- Rozpis {index + 1} ---\n{schedules[index].format_for_doctors(result_scenario)}")
-        if self._reader.read_choice("Exportovat do output/?", ("A", "N"), "N") == "A":
-            export_format = self._reader.read_choice("Formát", ("TXT", "JSON"), "TXT")
-            file_name = self._reader.read_text("Název souboru bez přípony", "rozpis")
-            path = os.path.join("output", f"{file_name}.{export_format.lower()}")
-            export_schedules(schedules, result_scenario, path, export_format)
-            self._output(f"Exportováno do: {path}")
-
-    def _configure(self):
-        """Nastaví počet procesů a režim výpočtu (UNLIMITED / LIMIT / TIMEOUT)."""
-        self._settings["worker_count"] = self._reader.read_integer("Počet procesů", 1, 64, self._settings["worker_count"])
-        mode = self._reader.read_choice("Režim", ALLOWED_MODES, self._settings["mode"])
-        self._settings["mode"] = mode
-        if mode == MODE_LIMIT:
-            self._settings["limit_count"] = self._reader.read_integer("Limit řešení N", 1, 1000000, self._settings["limit_count"])
-        elif mode == MODE_TIMEOUT:
-            self._settings["timeout_seconds"] = self._reader.read_positive_float("Timeout X (s)", self._settings["timeout_seconds"])
-        self._output("Nastavení aktualizováno.")
-        self._restart_if_active()
-
-    def _load_json(self):
-        """Znovu načte aktuální JSON soubor nebo vybere jiný scénář z config/ či cesty."""
-        self._output("[1] Znovu načíst aktuální JSON | [2] Vybrat z config/ | [3] Zadat vlastní cestu | [0] Zpět")
-        action = self._reader.read_integer("Volba", 0, 3, 0)
+def read_integer(prompt: str, minimum: int, maximum: int, input_function=input, output_function=print) -> int:
+    """Opakovaně načítá celé číslo v zadaném rozsahu pomocí try/except."""
+    while True:
+        raw = input_function(f"{prompt} ({minimum}..{maximum}): ").lstrip("\ufeff").strip()
         try:
-            if action == 1 and self._scenario_path is not None:
-                self._scenario = load_scenario(self._scenario_path)
-            elif action == 2:
-                files = list_scenario_files("config")
-                for index in range(len(files)):
-                    self._output(f"  [{index + 1}] {files[index]}")
-                if len(files) == 0:
-                    return
-                self._scenario_path = files[self._reader.read_integer("Soubor", 1, len(files)) - 1]
-                self._scenario = load_scenario(self._scenario_path)
-            elif action == 3:
-                self._scenario_path = self._reader.read_text("Cesta k JSON souboru")
-                self._scenario = load_scenario(self._scenario_path)
+            parsed = int(raw)
+            if minimum <= parsed <= maximum:
+                return parsed
+        except ValueError:
+            pass
+        output_function(f"Chyba: Zadejte celé číslo od {minimum} do {maximum}.")
+
+
+def read_choice(prompt: str, options: tuple, input_function=input, output_function=print) -> str:
+    """Opakovaně načítá volbu z povolených textových možností."""
+    hint = "/".join(options)
+    while True:
+        raw = input_function(f"{prompt} ({hint}): ").lstrip("\ufeff").strip().upper()
+        if raw in options:
+            return raw
+        output_function(f"Chyba: Povolené možnosti jsou {hint}.")
+
+
+def run_console_loop(coordinator: ParallelCoordinator, scenario: HospitalScenario,
+                     scenario_path, input_function=input, output_function=print):
+    """Hlavní interaktivní smyčka čekající na pokyny uživatele bez automatického startu."""
+    worker_count = max(1, min(4, os.cpu_count() or 2))
+    mode = MODE_UNLIMITED
+    limit_count = 10
+    timeout_seconds = 15.0
+    output_function("=== PLÁNOVÁNÍ SMĚN V NEMOCNICI (multiprocessing) ===")
+
+    while True:
+        status = coordinator.get_status()
+        output_function(
+            f"\nScénář: {scenario.hospital_name} | Procesy: {worker_count} | Režim: {mode}\n"
+            f"Stav: {status['status']} | Nalezeno: {status['found']} | Čas: {status['elapsed']:.2f} s\n{MENU_TEXT}"
+        )
+        try:
+            choice = read_integer("Volba", 0, 10, input_function, output_function)
+        except (EOFError, KeyboardInterrupt):
+            coordinator.stop()
+            break
+
+        if choice == 0:
+            coordinator.stop()
+            output_function("Aplikace byla čistě ukončena.")
+            break
+        if choice == 1:
+            if coordinator.is_active():
+                output_function("Výpočet již běží nebo je pozastaven.")
             else:
-                return
-            self._output(f"Načten scénář: {self._scenario.hospital_name}")
-            self._restart_if_active()
-        except (OSError, ValueError, KeyError) as error:
-            self._output(f"Chyba při načítání JSON: {error}")
-
-    def _details_and_log(self):
-        """Vypíše lékaře a pravidla scénáře i posledních 15 řádků crash-safe logu."""
-        self._output(f"\n=== {self._scenario.hospital_name} ({self._scenario_path or 'výchozí'}) ===")
-        self._output("Lékaři: " + ", ".join([str(doctor) for doctor in self._scenario.doctors]))
-        for rule in self._scenario.rules:
-            self._output("  - " + rule.describe())
-        if self._coordinator.activity_logger is not None:
-            self._output("--- Poslední záznamy logu ---")
-            for line in self._coordinator.activity_logger.read_recent_lines(15):
-                self._output("  " + line)
-
-
-def parse_arguments(arguments: list) -> tuple:
-    """Zpracuje přepínače příkazové řádky --unlock a --config <cesta>."""
-    force_unlock = False
-    scenario_path = None
-    index = 0
-    while index < len(arguments):
-        if arguments[index] == "--unlock":
-            force_unlock = True
-        elif arguments[index] == "--config" and index + 1 < len(arguments):
-            scenario_path = arguments[index + 1]
-            index += 1
-        index += 1
-    return force_unlock, scenario_path
+                coordinator.configure(scenario, worker_count, mode, limit_count, timeout_seconds)
+                coordinator.start()
+                output_function(coordinator.get_status()["message"] if coordinator.get_status()["status"] == "INFEASIBLE" else "Výpočet zahájen.")
+        elif choice == 2:
+            output_function(f"Stav: {status['status']} | Čas: {status['elapsed']:.3f} s | Nalezeno: {status['found']} (uloženo: {status['stored']})")
+            for worker in status["workers"]:
+                output_function(f"  {worker['name']} | PID={worker['pid']} | {worker['state']:10s} | Nalezeno={worker['found']}")
+        elif choice == 3:
+            output_function("Pozastaveno." if coordinator.pause() else "Žádný výpočet neběží.")
+        elif choice == 4:
+            output_function("Obnoveno." if coordinator.resume() else "Výpočet není pozastaven.")
+        elif choice == 5:
+            coordinator.stop()
+            coordinator.configure(scenario, worker_count, mode, limit_count, timeout_seconds)
+            coordinator.start()
+            output_function("Výpočet restartován.")
+        elif choice == 6:
+            output_function("Zastaveno." if coordinator.stop() else "Žádný výpočet neběží.")
+        elif choice == 7:
+            schedules = coordinator.get_collected_schedules()
+            if len(schedules) == 0:
+                output_function("Zatím nejsou uloženy žádné rozpisy.")
+            else:
+                target_scenario = coordinator.scenario or scenario
+                count = read_integer("Kolik rozpisů vypsat", 0, len(schedules), input_function, output_function)
+                for index in range(count):
+                    output_function(f"\n--- Rozpis {index + 1} ---\n{schedules[index].format_for_doctors(target_scenario)}")
+                if read_choice("Uložit do output/rozpis.txt?", ("A", "N"), input_function, output_function) == "A":
+                    export_schedules_text(schedules, target_scenario, os.path.join("output", "rozpis.txt"))
+                    output_function("Uloženo do output/rozpis.txt.")
+        elif choice == 8:
+            worker_count = read_integer("Počet procesů", 1, 32, input_function, output_function)
+            mode = read_choice("Režim", ALLOWED_MODES, input_function, output_function)
+            if mode == MODE_LIMIT:
+                limit_count = read_integer("Limit řešení N", 1, 1000000, input_function, output_function)
+            elif mode == MODE_TIMEOUT:
+                timeout_seconds = float(read_integer("Timeout X (s)", 1, 3600, input_function, output_function))
+            if coordinator.is_active() and read_choice("Restartovat výpočet?", ("A", "N"), input_function, output_function) == "A":
+                coordinator.stop()
+                coordinator.configure(scenario, worker_count, mode, limit_count, timeout_seconds)
+                coordinator.start()
+        elif choice == 9:
+            files = list_scenario_files("config")
+            output_function("[0] Znovu načíst aktuální JSON soubor")
+            for index in range(len(files)):
+                output_function(f"[{index + 1}] {files[index]}")
+            picked = read_integer("Scénář", 0, len(files), input_function, output_function)
+            try:
+                chosen_path = scenario_path if picked == 0 else files[picked - 1]
+                if chosen_path is not None:
+                    scenario = load_scenario(chosen_path)
+                    scenario_path = chosen_path
+                    output_function(f"Načten scénář: {scenario.hospital_name}")
+                    if coordinator.is_active() and read_choice("Restartovat výpočet?", ("A", "N"), input_function, output_function) == "A":
+                        coordinator.stop()
+                        coordinator.configure(scenario, worker_count, mode, limit_count, timeout_seconds)
+                        coordinator.start()
+            except (OSError, ValueError, KeyError) as error:
+                output_function(f"Chyba JSON: {error}")
+        elif choice == 10:
+            if coordinator.activity_logger is None:
+                output_function("Log ještě nebyl vytvořen.")
+            else:
+                for line in coordinator.activity_logger.read_recent_lines(20):
+                    output_function("  " + line)
 
 
 def run_application(arguments=None, lock_file_path=None, input_function=input, output_function=print) -> int:
-    """Zamkne lock.dat, načte konfiguraci a spustí interaktivní aplikaci."""
+    """Zamkne lock.dat, načte výchozí scénář a spustí konzolovou aplikaci."""
     os.chdir(PROJECT_ROOT)
-    force_unlock, custom_path = parse_arguments(sys.argv[1:] if arguments is None else arguments)
+    cli_arguments = sys.argv[1:] if arguments is None else arguments
+    force_unlock = "--unlock" in cli_arguments
+    scenario_path = os.path.join("config", "vo1_simple.json")
+    if "--config" in cli_arguments and cli_arguments.index("--config") + 1 < len(cli_arguments):
+        scenario_path = cli_arguments[cli_arguments.index("--config") + 1]
+
     instance_lock = InstanceLock(lock_file_path or os.path.join(PROJECT_ROOT, "lock.dat"))
     if not instance_lock.acquire(force_unlock=force_unlock):
         output_function("Chyba: Jiná instance již běží (lock.dat). Po pádu OS použijte --unlock.")
@@ -273,16 +153,13 @@ def run_application(arguments=None, lock_file_path=None, input_function=input, o
 
     coordinator = ParallelCoordinator(os.path.join(PROJECT_ROOT, "logs"))
     try:
-        settings = load_app_settings(os.path.join(PROJECT_ROOT, "config", "app_settings.json"))
-        target_path = custom_path if custom_path is not None else settings["default_scenario"]
-        if target_path is not None and os.path.isfile(target_path):
-            scenario = load_scenario(target_path)
-            loaded_path = target_path
+        if os.path.isfile(scenario_path):
+            scenario = load_scenario(scenario_path)
+            loaded_path = scenario_path
         else:
-            scenario = HospitalScenario("Výchozí oddělení", 2, [Doctor("Adam"), Doctor("Barbora")], rules=[MaxOneShiftPerDayRule()])
+            scenario = HospitalScenario("Výchozí", 2, [Doctor("Adam"), Doctor("Barbora")], rules=[MaxOneShiftPerDayRule()])
             loaded_path = None
-        reader = InputReader(input_function, output_function)
-        ConsoleApp(coordinator, scenario, settings, reader, output_function, loaded_path).run()
+        run_console_loop(coordinator, scenario, loaded_path, input_function, output_function)
         return 0
     finally:
         coordinator.stop()
@@ -290,7 +167,7 @@ def run_application(arguments=None, lock_file_path=None, input_function=input, o
 
 
 def main():
-    """Spouštěcí funkce předávající návratový kód operačnímu systému."""
+    """Spouštěcí funkce aplikace."""
     exit_code = run_application()
     if exit_code != 0:
         sys.exit(exit_code)
