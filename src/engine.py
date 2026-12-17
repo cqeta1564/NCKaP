@@ -1,4 +1,4 @@
-"""Paralelní výpočet (multiprocessing), crash-safe log (flush) a binární zámek lock.dat."""
+"""Paralelní výpočet (multiprocessing), crash-safe log (flush) a zámek lock.dat."""
 
 import datetime
 import multiprocessing
@@ -8,51 +8,51 @@ import threading
 import time
 
 from src.model import HospitalScenario
-from src.solver import backtrack, build_allowed_doctors, check_feasibility, count_shifts, generate_prefixes
+from src.solver import backtrack, count_shifts, generate_prefixes, prepare_allowed_and_check
 
 WORKER_LABELS = {0: "ČEKÁ", 1: "PRACUJE", 2: "POZASTAVEN", 3: "DOKONČEN"}
 
 
 class ActivityLogger:
-    """Zapisuje události procesů do souboru pod zámkem s okamžitým flush()."""
+    """Zapisuje události procesů na disk pod zámkem s okamžitým flush()."""
 
-    def __init__(self, log_file_path: str, write_lock):
-        """Uloží cestu k logu a zajistí existenci jeho složky."""
-        self.log_file_path = log_file_path
-        self._lock = write_lock
-        folder = os.path.dirname(os.path.abspath(log_file_path))
+    def __init__(self, log_path: str, lock):
+        """Uloží cestu k logu a vytvoří jeho složku."""
+        self.log_path = log_path
+        self._lock = lock
+        folder = os.path.dirname(os.path.abspath(log_path))
         if len(folder) > 0 and not os.path.isdir(folder):
             os.mkdir(folder)
 
     def log(self, actor: str, message: str):
-        """Zapíše čas, PID a zprávu na disk s okamžitým vyprázdněním bufferu."""
+        """Zapíše jeden řádek s časem a PID a okamžitě vyprázdní buffer na disk."""
         timestamp = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
         with self._lock:
-            with open(self.log_file_path, "a", encoding="utf-8") as log_file:
+            with open(self.log_path, "a", encoding="utf-8") as log_file:
                 log_file.write(f"{timestamp} | PID={os.getpid()} | {actor} | {message}\n")
                 log_file.flush()
 
     def read_last(self, max_lines: int = 20) -> list:
-        """Vrátí posledních max_lines řádků z logu."""
-        if not os.path.isfile(self.log_file_path):
+        """Vrátí posledních max_lines řádků z logovacího souboru."""
+        if not os.path.isfile(self.log_path):
             return []
-        with open(self.log_file_path, "r", encoding="utf-8") as log_file:
+        with open(self.log_path, "r", encoding="utf-8") as log_file:
             return log_file.read().splitlines()[-max_lines:]
 
 
 class InstanceLock:
     """Binární zámek lock.dat (0x00 volno / 0xFF zamčeno) proti dvojímu spuštění."""
 
-    def __init__(self, lock_file_path: str = "lock.dat"):
+    def __init__(self, lock_path: str = "lock.dat"):
         """Uloží cestu k souboru zámku."""
-        self.lock_file_path = lock_file_path
+        self.lock_path = lock_path
         self._acquired = False
 
     def acquire(self, force_unlock: bool = False) -> bool:
-        """Zamkne soubor bajtem 0xFF, pokud obsahuje 0x00 (nebo při force_unlock)."""
-        if not os.path.isfile(self.lock_file_path) or force_unlock:
+        """Zamkne soubor bajtem 0xFF, pokud je odemčený (nebo při force_unlock)."""
+        if not os.path.isfile(self.lock_path) or force_unlock:
             self._write(b"\x00")
-        with open(self.lock_file_path, "rb") as lock_file:
+        with open(self.lock_path, "rb") as lock_file:
             if lock_file.read(1) == b"\xFF":
                 return False
         self._write(b"\xFF")
@@ -60,27 +60,27 @@ class InstanceLock:
         return True
 
     def release(self):
-        """Odemkne soubor přepsáním bajtu na 0x00."""
+        """Uvolní zámek přepsáním bajtu zpět na 0x00."""
         if self._acquired:
             self._write(b"\x00")
             self._acquired = False
 
     def _write(self, byte_value: bytes):
-        """Zapíše jeden bajt do souboru a zavolá flush()."""
-        with open(self.lock_file_path, "wb") as lock_file:
+        """Zapíše jeden bajt na disk a zavolá flush()."""
+        with open(self.lock_path, "wb") as lock_file:
             lock_file.write(byte_value)
             lock_file.flush()
 
 
 class Worker(multiprocessing.Process):
-    """Samostatný OS proces přebírající prefixy z fronty a hledající rozpisy."""
+    """Samostatný OS proces odebírající prefixové úlohy z fronty."""
 
-    def __init__(self, worker_index: int, scenario: HospitalScenario, allowed: list, start_slot: int,
+    def __init__(self, index: int, scenario: HospitalScenario, allowed: list, start_slot: int,
                  mode: str, limit_count: int, max_stored: int, task_queue, result_queue,
                  run_event, stop_event, found_count, states, logger):
-        """Uloží odkazy na sdílené fronty, události, počítadlo a logger."""
-        super().__init__(name=f"Worker-{worker_index + 1}")
-        self._index = worker_index
+        """Uloží sdílené fronty, události, počítadlo a logger."""
+        super().__init__(name=f"Worker-{index + 1}")
+        self._index = index
         self._scenario = scenario
         self._allowed = allowed
         self._start_slot = start_slot
@@ -96,7 +96,7 @@ class Worker(multiprocessing.Process):
         self._logger = logger
 
     def _should_stop(self) -> bool:
-        """Obslouží pauzu přes Event.wait() (0 % CPU) a vrátí True při zastavení."""
+        """Při pauze uspí proces přes Event.wait() (0 % CPU) a vrátí True při zastavení."""
         if not self._run_event.is_set() and not self._stop_event.is_set():
             self._states[self._index] = 2
             self._logger.log(self.name, "PAUSED")
@@ -107,20 +107,20 @@ class Worker(multiprocessing.Process):
         return self._stop_event.is_set()
 
     def _save_solution(self, schedule: tuple):
-        """Pod zámkem přičte nalezený rozpis a prvních max_stored pošle do fronty."""
+        """Pod zámkem přičte nalezený rozpis a odešle jej do výstupní fronty."""
         with self._found_count.get_lock():
             if self._mode == "LIMIT" and self._found_count.value >= self._limit:
                 self._stop_event.set()
                 return
             self._found_count.value += 1
-            current_total = self._found_count.value
-            if self._mode == "LIMIT" and current_total >= self._limit:
+            total = self._found_count.value
+            if self._mode == "LIMIT" and total >= self._limit:
                 self._stop_event.set()
-        if current_total <= self._max_stored:
+        if total <= self._max_stored:
             self._result_queue.put(schedule)
 
     def run(self):
-        """Odebírá prefixy z task_queue až po ukončovací token None."""
+        """Přebírá prefixy z fronty až po ukončovací token None."""
         self._logger.log(self.name, "START")
         try:
             while not self._should_stop():
@@ -132,18 +132,17 @@ class Worker(multiprocessing.Process):
                     break
                 self._states[self._index] = 1
                 assignments = list(task)
-                counts = count_shifts(assignments, len(self._scenario.doctors))
-                backtrack(self._scenario, self._allowed, self._start_slot, assignments, counts, self._save_solution, self._should_stop)
+                backtrack(self._scenario, self._allowed, self._start_slot, assignments, count_shifts(assignments, len(self._scenario.doctors)), self._save_solution, self._should_stop)
         finally:
             self._states[self._index] = 3
             self._logger.log(self.name, "EXIT")
 
 
 class ParallelEngine:
-    """Řídí paralelní procesy, pauzu, obnovení, timeout a sběr nalezených rozpisů."""
+    """Řídí paralelní procesy, pauzu, obnovení, timeout a sběr rozpisů."""
 
     def __init__(self, log_directory: str = "logs"):
-        """Připraví engine v klidovém stavu IDLE bez automatického spuštění."""
+        """Připraví engine v klidovém stavu IDLE."""
         self._log_directory = log_directory
         self.status = "IDLE"
         self.scenario = None
@@ -151,26 +150,20 @@ class ParallelEngine:
         self.message = ""
         self.logger = None
         self._workers = []
-        self._mode = "UNLIMITED"
-        self._timeout = 15.0
-        self._start_time = 0.0
-        self._elapsed = 0.0
-        self._task_queue = None
-        self._result_queue = None
-        self._run_event = None
-        self._stop_event = None
         self._found_count = None
         self._states = None
+        self._start_time = 0.0
+        self._elapsed = 0.0
         self._finished = threading.Event()
         self._finished.set()
 
     def is_active(self) -> bool:
         """Vrátí True, pokud výpočet běží nebo je pozastaven."""
-        return self.status == "RUNNING" or self.status == "PAUSED"
+        return self.status in ("RUNNING", "PAUSED")
 
     def start(self, scenario: HospitalScenario, worker_count: int = 2, mode: str = "UNLIMITED",
               limit_count: int = 10, timeout_seconds: float = 15.0, max_stored: int = 50) -> bool:
-        """Rozdělí stavový prostor na prefixy a spustí paralelní procesy na pozadí."""
+        """Spustí paralelní hledání rozpisů na pozadí."""
         if self.is_active():
             return False
         self.scenario = scenario
@@ -181,17 +174,13 @@ class ParallelEngine:
         self._states = None
         self._elapsed = 0.0
         self._start_time = time.perf_counter()
-
-        log_path = os.path.join(self._log_directory, f"activity_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}.log")
-        self.logger = ActivityLogger(log_path, multiprocessing.Lock())
+        self.logger = ActivityLogger(os.path.join(self._log_directory, f"activity_{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}.log"), multiprocessing.Lock())
         self.logger.log("Coordinator", f"INIT {scenario.hospital_name} ({mode})")
 
-        allowed = build_allowed_doctors(scenario)
-        feasible, self.message = check_feasibility(scenario, allowed)
-        if not feasible:
+        allowed, self.message = prepare_allowed_and_check(scenario)
+        if len(allowed) == 0:
             self.status = "INFEASIBLE"
             self._finished.set()
-            self.logger.log("Coordinator", f"INFEASIBLE: {self.message}")
             return True
 
         prefixes, start_slot = generate_prefixes(scenario, allowed, max(worker_count * 4, 8))
@@ -206,30 +195,24 @@ class ParallelEngine:
             self._task_queue.put(prefix)
         for unused_index in range(worker_count):
             self._task_queue.put(None)
-
         self._run_event = multiprocessing.Event()
         self._run_event.set()
         self._stop_event = multiprocessing.Event()
         self._found_count = multiprocessing.Value("q", 0)
         self._states = multiprocessing.Array("i", [0] * worker_count)
         self._workers = []
-        storage_limit = min(max_stored, limit_count) if mode == "LIMIT" else max_stored
+        storage = min(max_stored, limit_count) if mode == "LIMIT" else max_stored
         for index in range(worker_count):
-            worker = Worker(
-                index, scenario, allowed, start_slot, mode, limit_count, storage_limit,
-                self._task_queue, self._result_queue, self._run_event, self._stop_event,
-                self._found_count, self._states, self.logger,
-            )
+            worker = Worker(index, scenario, allowed, start_slot, mode, limit_count, storage, self._task_queue, self._result_queue, self._run_event, self._stop_event, self._found_count, self._states, self.logger)
             worker.start()
             self._workers.append(worker)
-
         self.status = "RUNNING"
         self._finished.clear()
         threading.Thread(target=self._supervise, daemon=True).start()
         return True
 
-    def _drain_results(self):
-        """Přesune hotové rozpisy z result_queue do seznamu schedules."""
+    def _drain(self):
+        """Odebere nalezené rozpisy z result_queue do seznamu schedules."""
         while True:
             try:
                 self.schedules.append(self._result_queue.get_nowait())
@@ -237,10 +220,10 @@ class ParallelEngine:
                 break
 
     def _supervise(self):
-        """Vlákno hlídající sběr výsledků, TIMEOUT a čisté ukončení procesů."""
+        """Hlídá sběr výsledků, TIMEOUT a čisté ukončení všech procesů."""
         timeout_expired = False
         while True:
-            self._drain_results()
+            self._drain()
             alive = False
             for worker in self._workers:
                 if worker.is_alive():
@@ -252,11 +235,10 @@ class ParallelEngine:
                 self._stop_event.set()
                 self._run_event.set()
             time.sleep(0.02)
-
-        self._drain_results()
+        self._drain()
         for worker in self._workers:
             worker.join(timeout=2.0)
-        self._drain_results()
+        self._drain()
         for current_queue in (self._task_queue, self._result_queue):
             while True:
                 try:
@@ -265,7 +247,6 @@ class ParallelEngine:
                     break
             current_queue.close()
             current_queue.join_thread()
-
         self._elapsed = time.perf_counter() - self._start_time
         if self.status != "STOPPED":
             self.status = "TIMEOUT" if timeout_expired else "COMPLETED"
@@ -307,7 +288,7 @@ class ParallelEngine:
         return self._finished.wait(timeout=timeout)
 
     def get_status(self) -> dict:
-        """Vrátí přehled stavu výpočtu i každého pracovního procesu."""
+        """Vrátí přehled stavu výpočtu i každého procesu."""
         elapsed = time.perf_counter() - self._start_time if self.is_active() else self._elapsed
         found = self._found_count.value if self._found_count is not None else 0
         workers = []

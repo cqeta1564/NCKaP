@@ -10,7 +10,7 @@
 - **Název školy:** Střední průmyslová škola elektrotechnická, Praha 2, Ječná 30
 - **Předmět a charakter díla:** Školní projekt vypracovaný v rámci předmětu **Programové vybavení (PV)** ve 4. ročníku (školní rok 2026/2027)
 - **Datum vypracování:** 15. prosince 2026
-- **Verze dokumentace a aplikace:** `1.7.0`
+- **Verze dokumentace a aplikace:** `1.8.0`
 
 ---
 
@@ -66,7 +66,7 @@ flowchart LR
 ## 3. Architektura aplikace a návrhové vzory (Strukturální UML diagramy)
 
 Aplikace je záměrně navržena co nejjednodušeji ve **4 logických modulech** přímo ve složce `src/` podle principu jediné odpovědnosti (**SRP**):
-- `src/model.py` – třída `Doctor`, rozhraní `SchedulingRuleInterface`, 6 pravidel plánování, `HospitalScenario`, tovární funkce `create_rule`, `load_scenario` a `format_schedule`,
+- `src/model.py` – třída `Doctor`, rozhraní `SchedulingRuleInterface`, univerzální třída `HospitalRule` (všech 6 typů pravidel), `HospitalScenario` a funkce `load_scenario`,
 - `src/solver.py` – generátor kombinací `generate_combinations` (`yield`), předběžná kontrola proveditelnosti, generátor prefixů a rekurzivní funkce `backtrack`,
 - `src/engine.py` – crash-safe `ActivityLogger` (`flush()` + `Lock`), binární zámek `InstanceLock` (`lock.dat`), paralelní proces `Worker` a koordinátor `ParallelEngine`,
 - `src/main.py` – validované načítání čísel `read_number`, interaktivní konzolová smyčka `run_menu` a vstupní bod `run_application`.
@@ -404,7 +404,7 @@ Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vl�
 ## 10. Ověření, testování a validace
 
 ### 10.1 Automatizované unit a integrační testy (`unittest`) a pokrytí (`coverage`)
-Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes `bin\run_tests.bat`) pokrývá doménový model, rozhraní `SchedulingRuleInterface`, všech 6 pravidel, paralelní vyřešení všech 5 vzorových scénářů `VO1`–`R5X`, synchronizaci (`UNLIMITED`, `LIMIT`, `TIMEOUT`, `PAUSE`/`RESUME`, `STOP`, `INFEASIBLE`), binární zámek `lock.dat`, crash-safe log i konzolové rozhraní s celkovým pokrytím **82 %** (`model` 96 %, `engine` 82 %, `solver` 81 %) nad **687 výkonnými příkazy** v `src/`.
+Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes `bin\run_tests.bat`) pokrývá doménový model, rozhraní `SchedulingRuleInterface`, všech 6 typů pravidel, paralelní vyřešení všech 5 vzorových scénářů `VO1`–`R5X`, synchronizaci (`UNLIMITED`, `LIMIT`, `TIMEOUT`, `PAUSE`/`RESUME`, `STOP`, `INFEASIBLE`), binární zámek `lock.dat`, crash-safe log i konzolové rozhraní s celkovým pokrytím **81 %** (`model` 96 %, `engine` 82 %, `solver` 80 %) nad **602 výkonnými příkazy** v `src/`.
 
 ### 10.2 Výsledky ověření na všech 5 referenčních scénářích
 
@@ -433,7 +433,8 @@ Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes 
 - `v1.4.0` – Minimalistická 6modulová podoba a sjednocené testy v `test/test_all.py`.
 - `v1.5.0` – Přepis do přímočarého Pythonu bez `lambda`, comprehensions a vnořených funkcí.
 - `v1.6.0` – Zmenšení na 6 modulů a 771 výkonných příkazů.
-- `v1.7.0` – Finální začátečnicky přímočará verze ve 4 krátkých modulech (`model.py`, `solver.py`, `engine.py`, `main.py`) – celkem 687 výkonných příkazů (720 řádků čistého kódu v `src/`, 82 řádků kódu v `test/test_all.py`), 82 % pokrytí.
+- `v1.7.0` – Zjednodušení do 4 modulů v `src/`.
+- `v1.8.0` – Finální nejkompaktnější verze: sloučení 6 tříd pravidel do `HospitalRule(SchedulingRuleInterface)` – celý repozitář má 696 řádků čistého kódu (765 neprázdných řádků; 602 výkonných příkazů v `src/`), 81 % pokrytí, 0 `lambda` a 0 comprehensions.
 
 ### 11.2 Známá omezení aplikace
 1. **Exponenciální velikost stavového prostoru v režimu `UNLIMITED`:** U velkých nemocnic (např. 10 lékařů na 28 dnů) existují miliardy platných rozpisů, takže úplné prohledání celého prostoru v režimu `UNLIMITED` není v reálném čase dokončitelné – k tomu slouží režimy `LIMIT N` a `TIMEOUT X`.
