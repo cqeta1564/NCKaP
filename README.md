@@ -49,5 +49,5 @@ Po startu aplikace **sama nespouští výpočet** – čeká na pokyn uživatele
 - `/doc` – projektová dokumentace ([`doc/documentation.md`](doc/documentation.md))
 - `/logs` – crash-safe logy činnosti procesů a vláken (`flush()`)
 - `/output` – exportované rozpisy směn (`output/rozpis.txt`)
-- `/src` – 6 přehledných modulů: `model.py`, `rules.py`, `solver.py`, `parallel.py`, `storage.py`, `main.py`
+- `/src` – 4 jednoduché moduly: `model.py`, `solver.py`, `engine.py`, `main.py`
 - `/test` – automatizované unit a integrační testy (`test_all.py`)

@@ -1,4 +1,4 @@
-"""Vstupní bod aplikace a jednoduché interaktivní konzolové menu."""
+"""Vstupní bod programu a jednoduché konzolové menu."""
 
 import os
 import sys
@@ -7,19 +7,17 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from src.model import Doctor, HospitalScenario, format_schedule
-from src.parallel import MODE_LIMIT, MODE_TIMEOUT, MODE_UNLIMITED, ParallelCoordinator
-from src.rules import MaxOneShiftPerDayRule
-from src.storage import InstanceLock, list_scenario_files, load_scenario
+from src.engine import InstanceLock, ParallelEngine
+from src.model import Doctor, HospitalScenario, MaxOneShiftPerDayRule, format_schedule, load_scenario
 
-MENU_TEXT = (
+MENU = (
     "[1] START  [2] STATUS  [3] PAUSE  [4] RESUME  [5] RESTART  [6] STOP\n"
     "[7] Výsledky / TXT  [8] Režim / procesy  [9] Načíst JSON  [10] LOG  [0] EXIT"
 )
 
 
-def read_integer(prompt: str, minimum: int, maximum: int, input_function=input, output_function=print) -> int:
-    """Opakovaně načítá celé číslo v povoleném rozsahu bez pádu programu."""
+def read_number(prompt: str, minimum: int, maximum: int, input_function=input, output_function=print) -> int:
+    """Opakovaně načítá celé číslo v zadaném rozsahu pomocí try/except."""
     while True:
         raw = input_function(f"{prompt} ({minimum}..{maximum}): ").lstrip("\ufeff").strip()
         try:
@@ -28,90 +26,80 @@ def read_integer(prompt: str, minimum: int, maximum: int, input_function=input, 
                 return parsed
         except ValueError:
             pass
-        output_function(f"Chyba: Zadejte celé číslo od {minimum} do {maximum}.")
+        output_function(f"Zadejte celé číslo od {minimum} do {maximum}.")
 
 
-def read_choice(prompt: str, options: tuple, input_function=input, output_function=print) -> str:
-    """Opakovaně načítá volbu z povolených možností."""
-    while True:
-        raw = input_function(f"{prompt} ({'/'.join(options)}): ").lstrip("\ufeff").strip().upper()
-        if raw in options:
-            return raw
-        output_function("Chyba: Neplatná volba.")
-
-
-def run_console_loop(coordinator: ParallelCoordinator, scenario: HospitalScenario,
-                     scenario_path, input_function=input, output_function=print):
-    """Hlavní smyčka menu; po spuštění čeká na pokyn uživatele."""
+def run_menu(engine: ParallelEngine, scenario: HospitalScenario, scenario_path, input_function=input, output_function=print):
+    """Hlavní interaktivní smyčka čekající na uživatele bez automatického startu."""
     worker_count = max(1, min(4, os.cpu_count() or 2))
-    mode = MODE_UNLIMITED
+    mode = "UNLIMITED"
     limit_count = 10
     timeout_seconds = 15.0
 
     while True:
-        status = coordinator.get_status()
-        output_function(
-            f"\n{scenario.hospital_name} | Procesy: {worker_count} | Režim: {mode} | "
-            f"Stav: {status['status']} | Nalezeno: {status['found']} ({status['elapsed']:.2f} s)\n{MENU_TEXT}"
-        )
+        status = engine.get_status()
+        output_function(f"\n{scenario.hospital_name} | {worker_count} proc. | {mode} | {status['status']} | Nalezeno: {status['found']} ({status['elapsed']:.2f} s)\n{MENU}")
         try:
-            choice = read_integer("Volba", 0, 10, input_function, output_function)
+            choice = read_number("Volba", 0, 10, input_function, output_function)
         except (EOFError, KeyboardInterrupt):
-            coordinator.stop()
+            engine.stop()
             break
 
         if choice == 0:
-            coordinator.stop()
-            output_function("Aplikace byla čistě ukončena.")
+            engine.stop()
+            output_function("Ukončeno.")
             break
         if choice == 1:
-            if coordinator.start(scenario, worker_count, mode, limit_count, timeout_seconds):
-                output_function(coordinator.message if coordinator.status == "INFEASIBLE" else "Výpočet zahájen.")
+            if engine.start(scenario, worker_count, mode, limit_count, timeout_seconds):
+                output_function(engine.message if engine.status == "INFEASIBLE" else "Výpočet zahájen.")
             else:
-                output_function("Výpočet již běží nebo je pozastaven.")
+                output_function("Výpočet již běží.")
         elif choice == 2:
             output_function(f"Stav: {status['status']} | Čas: {status['elapsed']:.3f} s | Nalezeno: {status['found']} (uloženo: {status['stored']})")
             for worker_name, worker_pid, worker_state in status["workers"]:
                 output_function(f"  {worker_name} | PID={worker_pid} | {worker_state}")
         elif choice == 3:
-            output_function("Pozastaveno." if coordinator.pause() else "Žádný výpočet neběží.")
+            output_function("Pozastaveno." if engine.pause() else "Nic neběží.")
         elif choice == 4:
-            output_function("Obnoveno." if coordinator.resume() else "Výpočet není pozastaven.")
+            output_function("Obnoveno." if engine.resume() else "Není pozastaveno.")
         elif choice == 5:
-            coordinator.stop()
-            coordinator.start(scenario, worker_count, mode, limit_count, timeout_seconds)
-            output_function("Výpočet restartován.")
+            engine.stop()
+            engine.start(scenario, worker_count, mode, limit_count, timeout_seconds)
+            output_function("Restartováno.")
         elif choice == 6:
-            output_function("Zastaveno." if coordinator.stop() else "Žádný výpočet neběží.")
+            output_function("Zastaveno." if engine.stop() else "Nic neběží.")
         elif choice == 7:
-            if len(coordinator.schedules) == 0:
-                output_function("Zatím nejsou uloženy žádné rozpisy.")
+            if len(engine.schedules) == 0:
+                output_function("Zatím žádné rozpisy.")
             else:
-                target = coordinator.scenario if coordinator.scenario is not None else scenario
-                count = read_integer("Kolik rozpisů vypsat", 0, len(coordinator.schedules), input_function, output_function)
+                target = engine.scenario if engine.scenario is not None else scenario
+                count = read_number("Kolik vypsat", 0, len(engine.schedules), input_function, output_function)
                 for index in range(count):
-                    output_function(format_schedule(coordinator.schedules[index], target))
-                if read_choice("Uložit do output/rozpis.txt?", ("A", "N"), input_function, output_function) == "A":
+                    output_function(format_schedule(engine.schedules[index], target))
+                if input_function("Uložit do output/rozpis.txt? (a/n): ").strip().lower() == "a":
                     if not os.path.isdir("output"):
                         os.mkdir("output")
                     with open(os.path.join("output", "rozpis.txt"), "w", encoding="utf-8") as output_file:
-                        for index in range(len(coordinator.schedules)):
-                            output_file.write(format_schedule(coordinator.schedules[index], target) + "\n\n")
+                        for schedule in engine.schedules:
+                            output_file.write(format_schedule(schedule, target) + "\n\n")
                         output_file.flush()
                     output_function("Uloženo do output/rozpis.txt.")
         elif choice == 8:
-            worker_count = read_integer("Počet procesů", 1, 32, input_function, output_function)
-            mode = read_choice("Režim", (MODE_UNLIMITED, MODE_LIMIT, MODE_TIMEOUT), input_function, output_function)
-            if mode == MODE_LIMIT:
-                limit_count = read_integer("Limit N", 1, 1000000, input_function, output_function)
-            elif mode == MODE_TIMEOUT:
-                timeout_seconds = float(read_integer("Timeout X (s)", 1, 3600, input_function, output_function))
+            worker_count = read_number("Počet procesů", 1, 32, input_function, output_function)
+            mode = ("UNLIMITED", "LIMIT", "TIMEOUT")[read_number("Režim [1=UNLIMITED, 2=LIMIT, 3=TIMEOUT]", 1, 3, input_function, output_function) - 1]
+            if mode == "LIMIT":
+                limit_count = read_number("Limit N", 1, 1000000, input_function, output_function)
+            elif mode == "TIMEOUT":
+                timeout_seconds = float(read_number("Timeout X (s)", 1, 3600, input_function, output_function))
         elif choice == 9:
-            files = list_scenario_files("config")
+            files = []
+            for name in sorted(os.listdir("config")):
+                if name.endswith(".json") and name != "app_settings.json":
+                    files.append(os.path.join("config", name))
             output_function("[0] Znovu načíst aktuální JSON")
             for index in range(len(files)):
                 output_function(f"[{index + 1}] {files[index]}")
-            picked = read_integer("Scénář", 0, len(files), input_function, output_function)
+            picked = read_number("Scénář", 0, len(files), input_function, output_function)
             try:
                 chosen = scenario_path if picked == 0 else files[picked - 1]
                 if chosen is not None:
@@ -121,10 +109,10 @@ def run_console_loop(coordinator: ParallelCoordinator, scenario: HospitalScenari
             except (OSError, ValueError, KeyError) as error:
                 output_function(f"Chyba JSON: {error}")
         elif choice == 10:
-            if coordinator.activity_logger is None:
+            if engine.logger is None:
                 output_function("Log ještě neexistuje.")
             else:
-                for line in coordinator.activity_logger.read_recent_lines(20):
+                for line in engine.logger.read_last(20):
                     output_function("  " + line)
 
 
@@ -137,20 +125,19 @@ def run_application(arguments=None, lock_file_path=None, input_function=input, o
     if "--config" in cli_arguments and cli_arguments.index("--config") + 1 < len(cli_arguments):
         scenario_path = cli_arguments[cli_arguments.index("--config") + 1]
 
-    instance_lock = InstanceLock(lock_file_path or os.path.join(PROJECT_ROOT, "lock.dat"))
-    if not instance_lock.acquire(force_unlock=force_unlock):
-        output_function("Chyba: Jiná instance již běží (lock.dat). Po pádu OS použijte --unlock.")
+    lock = InstanceLock(lock_file_path or os.path.join(PROJECT_ROOT, "lock.dat"))
+    if not lock.acquire(force_unlock=force_unlock):
+        output_function("Chyba: Aplikace již běží (lock.dat). Po pádu OS použijte --unlock.")
         return 1
 
-    coordinator = ParallelCoordinator(os.path.join(PROJECT_ROOT, "logs"))
+    engine = ParallelEngine(os.path.join(PROJECT_ROOT, "logs"))
     try:
         scenario = load_scenario(scenario_path) if os.path.isfile(scenario_path) else HospitalScenario("Výchozí", 2, [Doctor("Adam"), Doctor("Barbora")], rules=[MaxOneShiftPerDayRule()])
-        loaded_path = scenario_path if os.path.isfile(scenario_path) else None
-        run_console_loop(coordinator, scenario, loaded_path, input_function, output_function)
+        run_menu(engine, scenario, scenario_path if os.path.isfile(scenario_path) else None, input_function, output_function)
         return 0
     finally:
-        coordinator.stop()
-        instance_lock.release()
+        engine.stop()
+        lock.release()
 
 
 if __name__ == "__main__":
