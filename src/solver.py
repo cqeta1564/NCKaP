@@ -27,8 +27,8 @@ def has_qualifications(doctor_indices: tuple, required: dict, doctors: list) -> 
     return True
 
 
-def prepare_allowed_and_check(scenario: HospitalScenario) -> tuple:
-    """Sestaví seznamy dostupných lékařů pro směny a ověří proveditelnost."""
+def prepare_allowed(scenario: HospitalScenario) -> tuple:
+    """Vybere dostupné lékaře pro každou směnu a ověří proveditelnost (např. R5X)."""
     allowed_per_slot = []
     for slot_index in range(scenario.total_slots):
         candidates = []
@@ -40,8 +40,7 @@ def prepare_allowed_and_check(scenario: HospitalScenario) -> tuple:
                     break
             if allowed:
                 candidates.append(doctor_index)
-        required = scenario.day_qualifications if slot_index % 2 == 0 else scenario.night_qualifications
-        if len(candidates) < scenario.required_doctors(slot_index) or not has_qualifications(tuple(candidates), required, scenario.doctors):
+        if len(candidates) < scenario.required_doctors(slot_index) or not has_qualifications(tuple(candidates), scenario.required_qualifications(slot_index), scenario.doctors):
             return [], f"Směna {slot_index + 1}: nedostatek lékařů nebo atestací."
         allowed_per_slot.append(candidates)
 
@@ -58,7 +57,7 @@ def prepare_allowed_and_check(scenario: HospitalScenario) -> tuple:
 
 def is_slot_valid(assignments: list, slot_index: int, scenario: HospitalScenario) -> bool:
     """Ověří atestace a všechna pravidla pro právě obsazenou směnu."""
-    required = scenario.day_qualifications if slot_index % 2 == 0 else scenario.night_qualifications
+    required = scenario.required_qualifications(slot_index)
     if len(required) > 0 and not has_qualifications(assignments[slot_index], required, scenario.doctors):
         return False
     for rule in scenario.rules:
@@ -68,7 +67,7 @@ def is_slot_valid(assignments: list, slot_index: int, scenario: HospitalScenario
 
 
 def order_candidates(candidates: list, shift_counts: list, slot_index: int, scenario: HospitalScenario) -> list:
-    """Seřadí kandidáty podle nejmenšího počtu směn a preference směny."""
+    """Seřadí kandidáty podle nejmenšího vytížení a preference směny."""
     shift_type = "DAY" if slot_index % 2 == 0 else "NIGHT"
     ranked = []
     for doctor_index in candidates:
@@ -90,14 +89,14 @@ def count_shifts(assignments: list, doctors_count: int) -> list:
     return counts
 
 
-def generate_prefixes(scenario: HospitalScenario, allowed_per_slot: list, target_count: int) -> tuple:
+def generate_prefixes(scenario: HospitalScenario, allowed: list, target_count: int) -> tuple:
     """Rozvětví začátek rozpisu na disjunktní prefixy pro paralelní procesy."""
     prefixes = [[]]
     slot_index = 0
     while slot_index < max(1, scenario.total_slots - 1) and 0 < len(prefixes) < target_count:
         next_prefixes = []
         for prefix in prefixes:
-            ordered = order_candidates(allowed_per_slot[slot_index], count_shifts(prefix, len(scenario.doctors)), slot_index, scenario)
+            ordered = order_candidates(allowed[slot_index], count_shifts(prefix, len(scenario.doctors)), slot_index, scenario)
             for combination in generate_combinations(ordered, scenario.required_doctors(slot_index)):
                 candidate = prefix + [tuple(sorted(combination))]
                 if is_slot_valid(candidate, slot_index, scenario):
@@ -107,15 +106,15 @@ def generate_prefixes(scenario: HospitalScenario, allowed_per_slot: list, target
     return prefixes, slot_index
 
 
-def backtrack(scenario: HospitalScenario, allowed_per_slot: list, slot_index: int,
+def backtrack(scenario: HospitalScenario, allowed: list, slot_index: int,
               assignments: list, shift_counts: list, on_solution, should_stop):
-    """Rekurzivně hledá platná přiřazení od směny slot_index s návratem."""
+    """Rekurzivně dohledává platná přiřazení od směny slot_index s návratem."""
     if should_stop():
         return
     if slot_index == scenario.total_slots:
         on_solution(tuple(assignments))
         return
-    ordered = order_candidates(allowed_per_slot[slot_index], shift_counts, slot_index, scenario)
+    ordered = order_candidates(allowed[slot_index], shift_counts, slot_index, scenario)
     for combination in generate_combinations(ordered, scenario.required_doctors(slot_index)):
         if should_stop():
             return
@@ -124,7 +123,7 @@ def backtrack(scenario: HospitalScenario, allowed_per_slot: list, slot_index: in
         if is_slot_valid(assignments, slot_index, scenario):
             for doctor_index in normalized:
                 shift_counts[doctor_index] += 1
-            backtrack(scenario, allowed_per_slot, slot_index + 1, assignments, shift_counts, on_solution, should_stop)
+            backtrack(scenario, allowed, slot_index + 1, assignments, shift_counts, on_solution, should_stop)
             for doctor_index in normalized:
                 shift_counts[doctor_index] -= 1
         assignments.pop()

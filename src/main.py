@@ -7,17 +7,14 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from src.engine import InstanceLock, ParallelEngine
+from src.engine import ParallelEngine, acquire_file_lock, read_log_lines, release_file_lock
 from src.model import HospitalScenario, load_scenario
 
-MENU = (
-    "[1] START  [2] STATUS  [3] PAUSE  [4] RESUME  [5] RESTART  [6] STOP\n"
-    "[7] Výsledky/TXT  [8] Režim/procesy  [9] Načíst JSON  [10] LOG  [0] EXIT"
-)
+MENU = "[1]START [2]STATUS [3]PAUSE [4]RESUME [5]RESTART [6]STOP [7]Výsledky [8]Režim [9]JSON [10]LOG [0]EXIT"
 
 
 def read_number(prompt: str, minimum: int, maximum: int, input_function=input, output_function=print) -> int:
-    """Opakovaně načítá celé číslo v povoleném rozsahu."""
+    """Opakovaně načítá celé číslo v rozsahu minimum..maximum."""
     while True:
         try:
             parsed = int(input_function(f"{prompt} ({minimum}..{maximum}): ").lstrip("\ufeff").strip())
@@ -29,7 +26,7 @@ def read_number(prompt: str, minimum: int, maximum: int, input_function=input, o
 
 
 def run_menu(engine: ParallelEngine, scenario: HospitalScenario, scenario_path: str, input_function=input, output_function=print):
-    """Hlavní smyčka menu; nespouští výpočet sama a čeká na uživatele."""
+    """Hlavní smyčka menu; čeká na uživatele a nespouští výpočet sama."""
     worker_count = max(1, min(4, os.cpu_count() or 2))
     mode = "UNLIMITED"
     limit_count = 10
@@ -41,14 +38,14 @@ def run_menu(engine: ParallelEngine, scenario: HospitalScenario, scenario_path: 
         try:
             choice = read_number("Volba", 0, 10, input_function, output_function)
         except (EOFError, KeyboardInterrupt):
-            engine.stop()
-            break
+            choice = 0
         if choice == 0:
             engine.stop()
             output_function("Ukončeno.")
             break
         if choice == 1:
-            output_function(engine.message if engine.start(scenario, worker_count, mode, limit_count, timeout_seconds) and engine.status == "INFEASIBLE" else ("Výpočet zahájen." if engine.is_active() or engine.status == "COMPLETED" else "Již běží."))
+            started = engine.start(scenario, worker_count, mode, limit_count, timeout_seconds)
+            output_function(engine.message if started and engine.status == "INFEASIBLE" else ("Zahájeno." if started else "Již běží."))
         elif choice == 2:
             output_function(f"Stav: {status['status']} | Čas: {status['elapsed']:.3f} s | Nalezeno: {status['found']} (uloženo: {status['stored']})")
             for worker_name, worker_pid, worker_state in status["workers"]:
@@ -63,21 +60,20 @@ def run_menu(engine: ParallelEngine, scenario: HospitalScenario, scenario_path: 
             output_function("Restartováno.")
         elif choice == 6:
             output_function("Zastaveno." if engine.stop() else "Nic neběží.")
+        elif choice == 7 and not engine.schedules:
+            output_function("Zatím žádné rozpisy.")
         elif choice == 7:
-            if len(engine.schedules) == 0:
-                output_function("Zatím žádné rozpisy.")
-            else:
-                target = engine.scenario or scenario
-                for index in range(read_number("Kolik vypsat", 0, len(engine.schedules), input_function, output_function)):
-                    output_function(target.format_schedule(engine.schedules[index]))
-                if input_function("Uložit do output/rozpis.txt? (a/n): ").strip().lower() == "a":
-                    if not os.path.isdir("output"):
-                        os.mkdir("output")
-                    with open(os.path.join("output", "rozpis.txt"), "w", encoding="utf-8") as output_file:
-                        for schedule in engine.schedules:
-                            output_file.write(target.format_schedule(schedule) + "\n\n")
-                        output_file.flush()
-                    output_function("Uloženo do output/rozpis.txt.")
+            target = engine.scenario or scenario
+            for index in range(read_number("Kolik vypsat", 0, len(engine.schedules), input_function, output_function)):
+                output_function(target.format_schedule(engine.schedules[index]))
+            if input_function("Uložit do output/rozpis.txt? (a/n): ").strip().lower() == "a":
+                if not os.path.isdir("output"):
+                    os.mkdir("output")
+                with open(os.path.join("output", "rozpis.txt"), "w", encoding="utf-8") as output_file:
+                    for schedule in engine.schedules:
+                        output_file.write(target.format_schedule(schedule) + "\n\n")
+                    output_file.flush()
+                output_function("Uloženo do output/rozpis.txt.")
         elif choice == 8:
             worker_count = read_number("Počet procesů", 1, 32, input_function, output_function)
             mode = ("UNLIMITED", "LIMIT", "TIMEOUT")[read_number("Režim [1=UNLIMITED, 2=LIMIT, 3=TIMEOUT]", 1, 3, input_function, output_function) - 1]
@@ -101,7 +97,8 @@ def run_menu(engine: ParallelEngine, scenario: HospitalScenario, scenario_path: 
             except (OSError, ValueError, KeyError) as error:
                 output_function(f"Chyba JSON: {error}")
         elif choice == 10:
-            for line in (engine.logger.read_last(20) if engine.logger is not None else ["Log zatím neexistuje."]):
+            lines = read_log_lines(engine.log_path, 20)
+            for line in (lines or ["Log zatím neexistuje."]):
                 output_function("  " + line)
 
 
@@ -112,8 +109,8 @@ def run_application(arguments=None, lock_path=None, input_function=input, output
     scenario_path = os.path.join("config", "vo1_simple.json")
     if "--config" in cli_arguments and cli_arguments.index("--config") + 1 < len(cli_arguments):
         scenario_path = cli_arguments[cli_arguments.index("--config") + 1]
-    lock = InstanceLock(lock_path or os.path.join(PROJECT_ROOT, "lock.dat"))
-    if not lock.acquire(force_unlock="--unlock" in cli_arguments):
+    resolved_lock = lock_path or os.path.join(PROJECT_ROOT, "lock.dat")
+    if not acquire_file_lock(resolved_lock, force_unlock="--unlock" in cli_arguments):
         output_function("Chyba: Aplikace již běží (lock.dat). Po pádu OS použijte --unlock.")
         return 1
     engine = ParallelEngine(os.path.join(PROJECT_ROOT, "logs"))
@@ -122,10 +119,8 @@ def run_application(arguments=None, lock_path=None, input_function=input, output
         return 0
     finally:
         engine.stop()
-        lock.release()
+        release_file_lock(resolved_lock)
 
 
 if __name__ == "__main__":
-    exit_code = run_application()
-    if exit_code != 0:
-        sys.exit(exit_code)
+    sys.exit(run_application())

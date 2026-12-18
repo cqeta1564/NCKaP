@@ -10,7 +10,7 @@
 - **Název školy:** Střední průmyslová škola elektrotechnická, Praha 2, Ječná 30
 - **Předmět a charakter díla:** Školní projekt vypracovaný v rámci předmětu **Programové vybavení (PV)** ve 4. ročníku (školní rok 2026/2027)
 - **Datum vypracování:** 15. prosince 2026
-- **Verze dokumentace a aplikace:** `1.8.0`
+- **Verze dokumentace a aplikace:** `1.9.0`
 
 ---
 
@@ -48,7 +48,7 @@ flowchart LR
     UC4["Zobrazit živý stav výpočtu a jednotlivých procesů (STATUS / Sledování)"]
     UC5["Pozastavit a obnovit výpočet (PAUSE / RESUME)"]
     UC6["Restartovat nebo zastavit výpočet (RESTART / STOP / EXIT)"]
-    UC7["Prohlédnout rozpisy a exportovat je (TXT / CSV / JSON)"]
+    UC7["Prohlédnout rozpisy a exportovat je (TXT)"]
     UC8["Analyzovat crash-safe log procesů a vláken"]
 
     USER --> UC1
@@ -68,15 +68,14 @@ flowchart LR
 Aplikace je záměrně navržena co nejjednodušeji ve **4 logických modulech** přímo ve složce `src/` podle principu jediné odpovědnosti (**SRP**):
 - `src/model.py` – třída `Doctor`, rozhraní `SchedulingRuleInterface`, univerzální třída `HospitalRule` (všech 6 typů pravidel), `HospitalScenario` a funkce `load_scenario`,
 - `src/solver.py` – generátor kombinací `generate_combinations` (`yield`), předběžná kontrola proveditelnosti, generátor prefixů a rekurzivní funkce `backtrack`,
-- `src/engine.py` – crash-safe `ActivityLogger` (`flush()` + `Lock`), binární zámek `InstanceLock` (`lock.dat`), paralelní proces `Worker` a koordinátor `ParallelEngine`,
+- `src/engine.py` – crash-safe logování (`log_event`, `read_log_lines` s `flush()` + `Lock`), binární zámek (`acquire_file_lock`, `release_file_lock` pro `lock.dat`), pomocná funkce `drain_queue`, paralelní proces `Worker` a koordinátor `ParallelEngine`,
 - `src/main.py` – validované načítání čísel `read_number`, interaktivní konzolová smyčka `run_menu` a vstupní bod `run_application`.
 
 ### 3.1 Použité návrhové vzory
-1. **Polymorfní rozhraní / Strategy (`SchedulingRuleInterface`):** Každé pravidlo zapouzdřuje vlastní validační a ořezávací algoritmus za jednotným rozhraním (implementovaným v Pythonu přes `NotImplementedError`).
-2. **Factory Method (`RuleFactory.create_rule`, `Doctor.from_dictionary`):** Statické tovární metody vytvářejí instance doménových objektů a pravidel z deklarativních JSON slovníků.
-3. **Producer–Consumer se Sentinelem (`None`):** Koordinátor naplní `multiprocessing.Queue` disjunktními prefixovými úlohami a na konec vloží ukončovací tokeny `None` (jeden pro každý proces). Výpočetní procesy úlohy odebírají a výsledky posílají do `result_queue`, kterou průběžně vyprazdňuje dohledové vlákno.
-4. **Worker Pool (`ParallelCoordinator` + `WorkerProcess`):** Spravuje konfigurovatelnou skupinu OS procesů dědících z `multiprocessing.Process`.
-5. **Dependency Injection:** Závislosti (koordinátor, scénář, logger, čtečka vstupů) jsou injektovány konstruktorem bez globálních proměnných.
+1. **Polymorfní rozhraní / Strategy (`SchedulingRuleInterface` → `HospitalRule`):** Pravidla jsou oddělena za společným rozhraním (implementovaným v Pythonu přes `NotImplementedError`).
+2. **Producer–Consumer se Sentinelem (`None`):** Koordinátor `ParallelEngine` naplní `multiprocessing.Queue` disjunktními prefixovými úlohami a na konec vloží ukončovací tokeny `None` (jeden pro každý proces). Výpočetní procesy `Worker` úlohy odebírají a výsledky posílají do fronty výsledků, kterou průběžně vyprazdňuje dohledové vlákno `_supervise`.
+3. **Worker Pool (`ParallelEngine` + `Worker`):** Spravuje konfigurovatelnou skupinu OS procesů dědících z `multiprocessing.Process`.
+4. **Dependency Injection:** Vstupní/výstupní funkce (`input_function`, `output_function`), cesta k zámku i scénář se předávají parametrem bez globálního sdíleného stavu (usnadňuje deterministické unit testování).
 
 ### 3.2 UML diagram tříd (Class Diagram)
 
@@ -84,97 +83,65 @@ Aplikace je záměrně navržena co nejjednodušeji ve **4 logických modulech**
 classDiagram
     class Doctor {
         -_name: str
-        -_qualifications: set
-        -_preferred_shift_type: str
-        +has_qualification(qualification: str) bool
-        +prefers_shift(shift_type: str) bool
-        +to_dictionary() dict
-        +from_dictionary(data: dict)$ Doctor
-    }
-
-    class ShiftSlot {
-        -_slot_index: int
-        -_day_index: int
-        -_weekday: int
-        -_shift_type: str
-        -_required_doctors_count: int
-        -_required_qualifications: dict
-        +are_qualifications_satisfied(assigned_doctors: list) bool
-    }
-
-    class HospitalScenario {
-        -_hospital_name: str
-        -_total_days: int
-        -_doctors: list
-        -_shift_slots: list
-        -_rules: list
-        +get_doctor_index(doctor_name: str) int
-        +get_slot(slot_index: int) ShiftSlot
-    }
-
-    class Schedule {
-        -_assignments: tuple
-        +calculate_doctor_statistics(scenario: HospitalScenario) list
-        +format_for_doctors(scenario: HospitalScenario) str
-        +to_dictionary(scenario: HospitalScenario) dict
+        +qualifications: set
+        +preferred_shift_type: str
+        +name: str
+        +__str__() str
     }
 
     class SchedulingRuleInterface {
-        +is_doctor_allowed_on_slot(doctor_index: int, slot: ShiftSlot, scenario: HospitalScenario) bool
-        +is_partial_valid(assignments: list, slot_index: int, scenario: HospitalScenario) bool
-        +is_complete_valid(assignments: list, scenario: HospitalScenario) bool
-        +describe() str
+        +is_valid(assignments: list, slot_index: int, scenario) bool
     }
 
-    class BaseRule {
-        +is_doctor_allowed_on_slot(doctor_index: int, slot: ShiftSlot, scenario: HospitalScenario) bool
-        +is_complete_valid(assignments: list, scenario: HospitalScenario) bool
+    class HospitalRule {
+        +rule_type: str
+        +data: dict
+        +allows_doctor(doctor_index: int, slot_index: int, scenario) bool
+        +is_valid(assignments: list, slot_index: int, scenario) bool
     }
 
-    class RuleFactory {
-        +create_rule(rule_data: dict)$ SchedulingRuleInterface
+    class HospitalScenario {
+        +data: dict
+        +hospital_name: str
+        +total_days: int
+        +total_slots: int
+        +doctors: list
+        +doctor_index: dict
+        +rules: list
+        +slot_weekday(slot_index: int) int
+        +required_doctors(slot_index: int) int
+        +required_qualifications(slot_index: int) dict
+        +format_schedule(assignments: tuple) str
     }
 
-    class SequentialSolver {
-        -_scenario: HospitalScenario
-        +check_feasibility() tuple
-        +generate_prefixes(target_count: int, max_depth) tuple
-        +search_from_prefix(prefix: list, start_slot: int, on_solution) int
-        +solve(limit_count, max_stored: int) tuple
-    }
-
-    class WorkerProcess {
+    class Worker {
         -_index: int
-        -_channels: dict
+        -_job: dict
+        -_shared: dict
         +run()
     }
 
-    class ParallelCoordinator {
-        -_status: str
-        -_workers: list
-        +configure(scenario: HospitalScenario, worker_count: int, mode: str)
-        +start() bool
+    class ParallelEngine {
+        +status: str
+        +scenario: HospitalScenario
+        +schedules: list
+        +message: str
+        +log_path: str
+        +is_active() bool
+        +start(scenario, worker_count, mode, limit_count, timeout_seconds) bool
         +pause() bool
         +resume() bool
-        +restart() bool
         +stop() bool
+        +wait(timeout) bool
         +get_status() dict
     }
 
-    class ConsoleApp {
-        +run()
-    }
-
     HospitalScenario *-- Doctor
-    HospitalScenario *-- ShiftSlot
-    HospitalScenario *-- SchedulingRuleInterface
-    SchedulingRuleInterface <|-- BaseRule
-    RuleFactory ..> SchedulingRuleInterface : creates
-    SequentialSolver --> HospitalScenario
-    SequentialSolver ..> Schedule : builds
-    WorkerProcess --> SequentialSolver
-    ParallelCoordinator *-- WorkerProcess
-    ConsoleApp --> ParallelCoordinator
+    HospitalScenario *-- HospitalRule
+    SchedulingRuleInterface <|-- HospitalRule
+    ParallelEngine *-- Worker
+    ParallelEngine --> HospitalScenario
+    Worker --> HospitalScenario
 ```
 
 ### 3.3 UML komponentový a deployment diagram (Deployment & Component Diagram)
@@ -183,28 +150,28 @@ classDiagram
 flowchart TB
     subgraph HOST["Školní PC (Windows OS - Vícejádrový procesor, bez IDE)"]
         subgraph MAIN["Hlavní OS proces (src/main.py)"]
-            UI["ConsoleController + InputReader (Hlavní vlákno)"]
-            COORD["ParallelCoordinator"]
-            SUP["SupervisorThread (Dohled TIMEOUT a sběr výsledků)"]
+            UI["run_menu + read_number (Hlavní vlákno)"]
+            COORD["ParallelEngine"]
+            SUP["Dohledové vlákno (_supervise)"]
         end
 
         subgraph IPC["Meziprocesová paměť a roury OS (multiprocessing)"]
-            QUEUES["task_queue / result_queue (Queue)"]
-            EVENTS["run_event / stop_event (Event)"]
-            SHMEM["found_count (64bit Value+Lock) / Telemetrie (Array)"]
+            QUEUES["tasks / results (Queue)"]
+            EVENTS["run / stop (Event)"]
+            SHMEM["found (64bit Value+Lock) / states (Array) / log_lock (Lock)"]
         end
 
         subgraph WORKERS["Fyzicky paralelní OS procesy (metoda spawn)"]
-            W1["WorkerProcess 1 (Jádro CPU 1)"]
-            W2["WorkerProcess 2 (Jádro CPU 2)"]
-            WP["WorkerProcess P (Jádro CPU P)"]
+            W1["Worker-1 (Jádro CPU 1)"]
+            W2["Worker-2 (Jádro CPU 2)"]
+            WP["Worker-P (Jádro CPU P)"]
         end
 
         subgraph FS["Lokální souborový systém"]
             LOCK["lock.dat (Binární zámek 0x00 / 0xFF)"]
-            CFG["config/*.json (Scénáře a nastavení)"]
+            CFG["config/*.json (Scénáře)"]
             LOGS["logs/activity_*.log (Crash-safe log s flush)"]
-            OUT["output/*.txt, *.csv, *.json (Rozpisy)"]
+            OUT["output/rozpis.txt (Export rozpisů)"]
         end
     end
 
@@ -239,13 +206,13 @@ flowchart TB
 stateDiagram-v2
     [*] --> IDLE : Spuštění aplikace (čeká na pokyn)
     IDLE --> INFEASIBLE : START (konflikt pravidel nebo nedostatek personálu)
-    IDLE --> RUNNING : START (vytvořeny prefixy a spuštěny WorkerProcess)
-    RUNNING --> PAUSED : PAUSE (run_event.clear -> workeři spí na wait)
-    PAUSED --> RUNNING : RESUME (run_event.set -> workeři pokračují)
+    IDLE --> RUNNING : START (vytvořeny prefixy a spuštěny procesy Worker)
+    RUNNING --> PAUSED : PAUSE (run.clear -> workeři spí na wait)
+    PAUSED --> RUNNING : RESUME (run.set -> workeři pokračují)
     RUNNING --> COMPLETED : Vyčerpány všechny úlohy nebo dosažen LIMIT N
-    RUNNING --> TIMEOUT : Vypršel aktivní čas TIMEOUT X
-    RUNNING --> STOPPED : STOP / EXIT (stop_event.set)
-    PAUSED --> STOPPED : STOP / EXIT (stop_event.set + run_event.set)
+    RUNNING --> TIMEOUT : Vypršel čas TIMEOUT X
+    RUNNING --> STOPPED : STOP / EXIT (stop.set)
+    PAUSED --> STOPPED : STOP / EXIT (stop.set + run.set)
     COMPLETED --> RUNNING : RESTART / nový START
     TIMEOUT --> RUNNING : RESTART / nový START
     STOPPED --> RUNNING : RESTART / nový START
@@ -259,34 +226,34 @@ stateDiagram-v2
 ```mermaid
 sequenceDiagram
     actor User as Uživatel
-    participant UI as ConsoleController
-    participant Coord as ParallelCoordinator
-    participant Sup as SupervisorThread
-    participant W as WorkerProcess (1..P)
+    participant UI as run_menu
+    participant Coord as ParallelEngine
+    participant Sup as _supervise
+    participant W as Worker (1..P)
 
     User->>UI: Volba 1 (START)
-    UI->>Coord: configure(...) + start()
-    Coord->>Coord: check_feasibility() + generate_prefixes()
-    Coord->>W: Naplnění task_queue prefixy + P tokenů None, worker.start()
+    UI->>Coord: start(scenario, worker_count, mode, ...)
+    Coord->>Coord: prepare_allowed() + generate_prefixes()
+    Coord->>W: Naplnění fronty tasks prefixy + P tokenů None, worker.start()
     Coord->>Sup: Spuštění dohledového a sběrného vlákna
     Coord-->>UI: Návrat řízení (konzole zůstává interaktivní)
 
     loop Paralelní prohledávání podstromů
-        W->>W: task_queue.get() -> search_from_prefix()
-        W->>Coord: Dávková/atomická aktualizace Value(found_count) + result_queue.put()
-        Sup->>Coord: Průběžné odebírání z result_queue do paměti
+        W->>W: tasks.get() -> backtrack()
+        W->>Coord: Atomické navýšení Value(found) + results.put()
+        Sup->>Coord: Průběžné odebírání z results do schedules
     end
 
     User->>UI: Volba 3 (PAUSE)
-    UI->>Coord: pause() -> run_event.clear()
-    W->>W: run_event.wait() (0 % CPU, stav POZASTAVEN)
+    UI->>Coord: pause() -> run.clear()
+    W->>W: run.wait() (0 % CPU, stav POZASTAVEN)
 
     User->>UI: Volba 2 (STATUS)
-    UI->>Coord: get_status() (O(1) čtení ze sdílených Array a Value)
-    Coord-->>User: Výpis stavu všech WorkerProcess
+    UI->>Coord: get_status() (čtení ze sdílených Array a Value)
+    Coord-->>User: Výpis stavu všech procesů Worker s PID
 
     User->>UI: Volba 4 (RESUME)
-    UI->>Coord: resume() -> run_event.set()
+    UI->>Coord: resume() -> run.set()
     W->>W: Probuzení z wait() a pokračování v podstromu
 
     Sup->>W: Po vyčerpání fronty nebo LIMIT/TIMEOUT -> join() a uzavření front
@@ -296,16 +263,16 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    A["Zahájení výpočtu (START)"] --> B{"Předběžná kontrola proveditelnosti a sporu pravidel"}
-    B -- "Selhala (např. R5X)" --> C["Stav INFEASIBLE + výpis konfliktního dne/lékaře"]
-    B -- "Prošla" --> D["BFS rozvětvení prvních směn na disjunktní prefixy"]
-    D --> E["Vložení prefixů + P tokenů None do task_queue"]
-    E --> F["Každý WorkerProcess odebere unikátní prefix"]
-    F --> G{"Je token None nebo nastaven stop_event?"}
-    G -- "Ano" --> H["Zápis zbylých čítačů, stav DOKONČEN, ukončení procesu"]
-    G -- "Ne" --> I["DFS backtracking další neobsazené směny"]
-    I --> J{"Splňuje kombinace atestace a is_partial_valid všech pravidel?"}
-    J -- "Ne (oříznutí větve)" --> K["Okamžitý návrat zpět (backtrack)"]
+    A["Zahájení výpočtu (START)"] --> B{"Předběžná kontrola proveditelnosti (prepare_allowed)"}
+    B -- "Selhala (např. R5X)" --> C["Stav INFEASIBLE + výpis konfliktního dne/směny"]
+    B -- "Prošla" --> D["BFS rozvětvení prvních směn na disjunktní prefixy (generate_prefixes)"]
+    D --> E["Vložení prefixů + P tokenů None do fronty tasks"]
+    E --> F["Každý Worker odebere unikátní prefix"]
+    F --> G{"Je token None nebo nastaven stop?"}
+    G -- "Ano" --> H["Stav DOKONČEN, zápis EXIT do logu a ukončení procesu"]
+    G -- "Ne" --> I["DFS backtracking další neobsazené směny (backtrack)"]
+    I --> J{"Splňuje kombinace atestace a is_slot_valid všech pravidel?"}
+    J -- "Ne (oříznutí větve)" --> K["Okamžitý návrat zpět (pop)"]
     J -- "Ano" --> L{"Jsou obsazeny všechny směny období?"}
     L -- "Ne" --> I
     L -- "Ano" --> M["Započtení řešení (při LIMIT N kontrola zastavení)"]
@@ -318,18 +285,17 @@ flowchart TD
 ## 5. Rozhraní, meziprocesová komunikace (IPC) a závislosti
 
 ### 5.1 Meziprocesová komunikace a synchronizační primitiva
-Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vláknům (`threading`) vykonávat Python bytecode paralelně na více jádrech, je výpočetní jádro postaveno na modulu `multiprocessing`:
+Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vláknům (`threading`) vykonávat Python bytecode paralelně na více jádrech, je výpočetní jádro postaveno na modulu `multiprocessing` (sdílené objekty v `self._shared`):
 
-| Primitivum | Typ | Účel a synchronizační záruka |
+| Klíč v `_shared` | Typ | Účel a synchronizační záruka |
 | :--- | :--- | :--- |
-| `task_queue` | `multiprocessing.Queue` | Fronta disjunktních počátečních prefixů `(task_id, prefix)` zakončená `P` sentinely `None`. Zajišťuje vyvažování zátěže a 100% absenci duplicitní práce mezi procesy. |
-| `result_queue` | `multiprocessing.Queue` | Přenos nalezených rozpisů z pracovních procesů do `SupervisorThread`. Průběžné vyprazdňování zabraňuje zaplnění OS roury a deadlocku při `join()`. |
-| `run_event` | `multiprocessing.Event` | Řízení `PAUSE` (`clear()`) a `RESUME` (`set()`). Čekající procesy volají blokující `wait()`, takže během pauzy nespotřebovávají procesorový čas. |
-| `stop_event` | `multiprocessing.Event` | Okamžité čisté zastavení všech procesů při příkazu `STOP`, `EXIT`, dosažení `LIMIT N` nebo `TIMEOUT X`. |
-| `found_count` | `multiprocessing.Value("q")` | 64bitové sdílené počítadlo všech nalezených řešení (zvládá miliardy rozpisů bez přetečení 32bitového typu `int`). V režimu `LIMIT N` je každá inkrementace pod zámkem `get_lock()`; po naplnění ukládací kapacity v režimu `UNLIMITED`/`TIMEOUT` procesy sčítají dávkově po 256 řešeních, čímž eliminují soupeření jader o kernelový zámek. |
-| `stored_count`, `completed_tasks_count` | `multiprocessing.Value("i")` | Sdílená počítadla uložených rozpisů a dokončených prefixových úloh. |
-| `worker_states`, `worker_pids`, `worker_current_task`, `worker_visited_nodes`, `worker_found_schedules` | `multiprocessing.Array` | Sdílená pole v C-paměti pro okamžitou telemetrii (`STATUS`) v čase `O(1)`. Každý proces zapisuje výhradně na svůj vlastní index `worker_index`. |
-| `write_lock` | `multiprocessing.Lock` | Chrání souběžný zápis řádků do crash-safe logovacího souboru napříč procesy i vlákny. |
+| `tasks` | `multiprocessing.Queue` | Fronta disjunktních počátečních prefixů zakončená `P` sentinely `None`. Zajišťuje vyvažování zátěže a 100% absenci duplicitní práce mezi procesy. |
+| `results` | `multiprocessing.Queue` | Přenos prvních `max_stored` nalezených rozpisů z procesů `Worker` do vlákna `_supervise`. Průběžné vyprazdňování (`drain_queue`) zabraňuje zaplnění OS roury a deadlocku při `join()`. |
+| `run` | `multiprocessing.Event` | Řízení `PAUSE` (`clear()`) a `RESUME` (`set()`). Čekající procesy volají blokující `wait()`, takže během pauzy nespotřebovávají procesorový čas (0 % CPU). |
+| `stop` | `multiprocessing.Event` | Okamžité čisté zastavení všech procesů při příkazu `STOP`, `EXIT`, dosažení `LIMIT N` nebo `TIMEOUT X`. |
+| `found` | `multiprocessing.Value("q")` | 64bitové sdílené počítadlo všech nalezených řešení (zvládá miliardy rozpisů bez přetečení 32bitového `int`) chráněné zámkem `get_lock()`. |
+| `states` | `multiprocessing.Array("i")` | Sdílené pole stavů jednotlivých procesů (`0=ČEKÁ`, `1=PRACUJE`, `2=POZASTAVEN`, `3=DOKONČEN`) pro okamžitou telemetrii (`STATUS`) v čase `O(1)`. |
+| `log_lock` | `multiprocessing.Lock` | Chrání souběžný zápis řádků do crash-safe logovacího souboru (`log_event`) napříč procesy i vlákny. |
 
 ### 5.2 Závislosti a použité knihovny
 - **Knihovny třetích stran pro běh aplikace:** **Žádné (0 externích závislostí).**
@@ -393,18 +359,18 @@ Protože v CPythonu mechanismus **GIL** (Global Interpreter Lock) nedovoluje vl�
 
 | Chybový stav / situace | Způsob detekce a chování aplikace | Postup řešení pro uživatele |
 | :--- | :--- | :--- |
-| **Souběžné spuštění druhé instance (`lock.dat` obsahuje `0xFF`)** | `InstanceLock.acquire()` detekuje bajt `0xFF`, vypíše varování a ukončí duplicitní spuštění s návratovým kódem `1`. | Pracujte v již otevřené instanci. Pokud zámek zůstal po pádu OS, spusťte `bin\run.bat --unlock`. |
-| **Neplatný vstup z klávesnice** | `InputReader` zachytí `ValueError` nebo číslo mimo rozsah v `try / except` smyčce a vyzve k novému zadání. | Zadejte hodnotu v požadovaném typu a rozsahu. |
-| **Poškozený JSON nebo neexistující lékař v pravidle** | `ConfigLoader` vyhodí popisnou výjimku, kterou UI zachytí bez pádu aplikace a ponechá předchozí platný scénář. | Opravte syntaktickou chybu nebo jméno lékaře v JSON souboru. |
-| **Protichůdná pravidla nebo nedostatek personálu** | `SequentialSolver.check_feasibility()` odhalí neřešitelný den, chybějící atestaci i spor mezi dovolenou a minimem směn před spuštěním procesů (`INFEASIBLE`). `check_ethical_warnings()` vypíše etická varování. | Upravte pravidla dostupnosti, snižte požadované minimum nebo upravte kapacitu směny. |
-| **Pád / restart OS uprostřed výpočtu** | Každý záznam v `logs/activity_*.log` je ihned zapsán na disk voláním `flush()`, takže nedojde ke ztrátě dat v RAM bufferu. | Spusťte `bin\run.bat --unlock` a pomocí volby `[11]` zobrazte poslední události všech PID před výpadkem. |
+| **Souběžné spuštění druhé instance (`lock.dat` obsahuje `0xFF`)** | `acquire_file_lock()` detekuje bajt `0xFF`, vypíše varování a ukončí duplicitní spuštění s návratovým kódem `1`. | Pracujte v již otevřené instanci. Pokud zámek zůstal po pádu OS, spusťte `bin\run.bat --unlock`. |
+| **Neplatný vstup z klávesnice** | `read_number()` zachytí `ValueError` nebo číslo mimo rozsah v `try / except` smyčce a vyzve k novému zadání. | Zadejte hodnotu v požadovaném typu a rozsahu. |
+| **Poškozený JSON nebo neexistující lékař v pravidle** | `load_scenario()` vyhodí popisnou výjimku, kterou `run_menu()` zachytí bez pádu aplikace a ponechá předchozí platný scénář. | Opravte syntaktickou chybu nebo jméno lékaře v JSON souboru. |
+| **Protichůdná pravidla nebo nedostatek personálu** | `prepare_allowed()` odhalí neřešitelný den či chybějící atestaci před spuštěním procesů (`INFEASIBLE`). | Upravte pravidla dostupnosti nebo kapacitu směny v JSON a znovu načtěte scénář. |
+| **Pád / restart OS uprostřed výpočtu** | Každý záznam v `logs/activity_*.log` je ihned zapsán na disk voláním `flush()`, takže nedojde ke ztrátě dat v RAM bufferu. | Spusťte `bin\run.bat --unlock` a pomocí volby `[10]` zobrazte poslední události všech PID před výpadkem. |
 
 ---
 
 ## 10. Ověření, testování a validace
 
 ### 10.1 Automatizované unit a integrační testy (`unittest`) a pokrytí (`coverage`)
-Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes `bin\run_tests.bat`) pokrývá doménový model, rozhraní `SchedulingRuleInterface`, všech 6 typů pravidel, paralelní vyřešení všech 5 vzorových scénářů `VO1`–`R5X`, synchronizaci (`UNLIMITED`, `LIMIT`, `TIMEOUT`, `PAUSE`/`RESUME`, `STOP`, `INFEASIBLE`), binární zámek `lock.dat`, crash-safe log i konzolové rozhraní s celkovým pokrytím **81 %** (`model` 96 %, `engine` 82 %, `solver` 80 %) nad **602 výkonnými příkazy** v `src/`.
+Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes `bin\run_tests.bat`) pokrývá doménový model, rozhraní `SchedulingRuleInterface`, všech 6 typů pravidel, paralelní vyřešení všech 5 vzorových scénářů `VO1`–`R5X`, synchronizaci (`UNLIMITED`, `LIMIT`, `TIMEOUT`, `PAUSE`/`RESUME`, `STOP`, `INFEASIBLE`), binární zámek `lock.dat`, crash-safe log i konzolové rozhraní s celkovým pokrytím **85 %** (`model` 98 %, `engine` 81 %, `solver` 80 %, `main` 80 %) nad **538 výkonnými příkazy** v `src/`.
 
 ### 10.2 Výsledky ověření na všech 5 referenčních scénářích
 
@@ -434,7 +400,8 @@ Sada automatizovaných testů v souboru `/test/test_all.py` (spouštěná přes 
 - `v1.5.0` – Přepis do přímočarého Pythonu bez `lambda`, comprehensions a vnořených funkcí.
 - `v1.6.0` – Zmenšení na 6 modulů a 771 výkonných příkazů.
 - `v1.7.0` – Zjednodušení do 4 modulů v `src/`.
-- `v1.8.0` – Finální nejkompaktnější verze: sloučení 6 tříd pravidel do `HospitalRule(SchedulingRuleInterface)` – celý repozitář má 696 řádků čistého kódu (765 neprázdných řádků; 602 výkonných příkazů v `src/`), 81 % pokrytí, 0 `lambda` a 0 comprehensions.
+- `v1.8.0` – Sloučení 6 tříd pravidel do `HospitalRule(SchedulingRuleInterface)` (696 řádků čistého kódu, 602 výkonných příkazů v `src/`).
+- `v1.9.0` – Další zeštíhlení a sjednocení: nahrazení pomocných tříd `ActivityLogger` a `InstanceLock` funkcemi (`log_event`, `read_log_lines`, `acquire_file_lock`, `release_file_lock`), sjednocení sdílených IPC objektů do slovníku `_shared` a zjednodušení kontroly `SHIFT_COUNT_LIMIT` – celkem **547 řádků čistého kódu v `src/`** (692 řádků včetně PyDoc a prázdných řádků; **538 výkonných příkazů**), pokrytí **85 %**, 0 `lambda`, 0 comprehensions, 0 vnořených funkcí.
 
 ### 11.2 Známá omezení aplikace
 1. **Exponenciální velikost stavového prostoru v režimu `UNLIMITED`:** U velkých nemocnic (např. 10 lékařů na 28 dnů) existují miliardy platných rozpisů, takže úplné prohledání celého prostoru v režimu `UNLIMITED` není v reálném čase dokončitelné – k tomu slouží režimy `LIMIT N` a `TIMEOUT X`.
@@ -464,11 +431,8 @@ Aplikace nevyžaduje žádný externí serverový software ani speciální hardw
 ## 15. Specifikace datových formátů pro import a export
 
 - **Import scénáře (`config/*.json`, UTF-8):** Povinné položky kořenového JSON objektu jsou `hospital_name` (`str`), `total_days` (`int >= 1`) a neprázdné pole `doctors` (každý objekt má povinný klíč `name`). Nepovinné položky (`start_weekday`, kapacity směn, `day_qualifications`, `night_qualifications`, `slot_overrides`, `rules`) mají definované výchozí hodnoty a podléhají typové i doménové validaci při načtení.
-- **Export rozpisů (`output/*.txt`, `*.csv`, `*.json`, UTF-8):**
-  - `TXT` – lidsky čitelný kalendář směn po dnech + statistika služeb každého lékaře,
-  - `CSV` – tabulka oddělená středníkem `;` se sloupci `Rozpis_cislo;Den_cislo;Den_v_tydnu;Denni_smena;Nocni_smena`,
-  - `JSON` – strukturovaný objekt s klíči `hospital_name`, `exported_schedules_count` a `schedules`.
-- **Crash-safe log (`logs/activity_*.log`, UTF-8):** Řádkový záznam `YYYY-MM-DD HH:MM:SS.mmm | PID=<int> | <aktér> | <událost> | <popis>` zapisovaný pod zámkem `multiprocessing.Lock` s okamžitým `flush()`.
+- **Export rozpisů (`output/rozpis.txt`, UTF-8):** Lidsky čitelný kalendář směn po dnech včetně souhrnné statistiky odsloužených směn každého lékaře.
+- **Crash-safe log (`logs/activity_*.log`, UTF-8):** Řádkový záznam `HH:MM:SS.mmm | PID=<int> | <aktér> | <událost>` zapisovaný pod zámkem `multiprocessing.Lock` s okamžitým `flush()`.
 
 ---
 

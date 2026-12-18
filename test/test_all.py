@@ -5,7 +5,7 @@ import shutil
 import time
 import unittest
 
-from src.engine import InstanceLock, ParallelEngine
+from src.engine import ParallelEngine, acquire_file_lock, read_log_lines, release_file_lock
 from src.main import read_number, run_application
 from src.model import Doctor, HospitalRule, HospitalScenario, SchedulingRuleInterface, load_scenario
 from src.solver import generate_combinations
@@ -71,7 +71,7 @@ class TestScheduler(unittest.TestCase):
             self.assertEqual(status["status"], expected_status)
             self.assertEqual(status["found"], expected_count)
             self.assertEqual(len(engine.schedules), len(set(engine.schedules)))
-            if len(engine.schedules) > 0:
+            if engine.schedules:
                 self.assertIn(scenario.hospital_name, scenario.format_schedule(engine.schedules[0]))
 
     def test_pause_timeout_lock_and_menu(self):
@@ -90,21 +90,21 @@ class TestScheduler(unittest.TestCase):
         self.assertTrue(engine.resume())
         self.assertTrue(engine.stop())
         self.assertEqual(engine.get_status()["status"], "STOPPED")
-        self.assertGreaterEqual(len(engine.logger.read_last(20)), 2)
+        self.assertGreaterEqual(len(read_log_lines(engine.log_path, 20)), 2)
 
         engine.start(large, worker_count=2, mode="TIMEOUT", timeout_seconds=0.35, max_stored=15)
         self.assertTrue(engine.wait(timeout=10.0))
         self.assertEqual(engine.get_status()["status"], "TIMEOUT")
 
         lock_path = os.path.join(self.work_directory, "lock.dat")
-        lock = InstanceLock(lock_path)
-        self.assertTrue(lock.acquire())
+        self.assertTrue(acquire_file_lock(lock_path))
+        self.assertFalse(acquire_file_lock(lock_path))
         self.assertEqual(run_application([], lock_path, FakeTerminal([]).read, FakeTerminal([]).write), 1)
-        lock.release()
+        release_file_lock(lock_path)
 
         terminal = FakeTerminal(["abc", "5"])
         self.assertEqual(read_number("Číslo", 1, 10, terminal.read, terminal.write), 5)
-        app_terminal = FakeTerminal(["2", "1", "2", "10", "0"])
+        app_terminal = FakeTerminal(["3", "4", "6", "7", "8", "2", "2", "4", "9", "0", "1", "2", "10", "0"])
         self.assertEqual(run_application(["--unlock", "--config", os.path.join("config", "vo1_simple.json")], lock_path, app_terminal.read, app_terminal.write), 0)
         self.assertIn("Ukončeno.", app_terminal.outputs)
 

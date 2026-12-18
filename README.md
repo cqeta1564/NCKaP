@@ -29,14 +29,14 @@ Po startu aplikace **sama nespouští výpočet** – čeká na pokyn uživatele
 | Volba | Funkce | Popis |
 | :---: | :--- | :--- |
 | `1` | **START** | Spustí fyzicky paralelní vyhledávání rozpisů na pozadí. |
-| `2` | **STATUS** | Zobrazí stav výpočtu, čas, počet nalezených rozpisů, uzly a detail všech procesů (`PID`, stav, úloha, uzly, řešení). |
+| `2` | **STATUS** | Zobrazí stav výpočtu, čas, počet nalezených/uložených rozpisů a detail všech procesů (`Worker-N`, `PID`, stav). |
 | `3` | **PAUSE** | Pozastaví všechny procesy přes `multiprocessing.Event` (0 % CPU). |
 | `4` | **RESUME** | Obnoví pozastavený výpočet přesně z místa přerušení. |
 | `5` | **RESTART** | Ukončí stávající výpočet a zahájí jej znovu od začátku. |
 | `6` | **STOP** | Čistě ukončí běžící výpočet bez zavření aplikace. |
 | `7` | **Výsledky a export** | Vypíše přehledný rozpis směn se souhrnem služeb lékařů a umožní uložení do `output/rozpis.txt`. |
-| `8` | **Režim a procesy** | Nastavení počtu procesů a režimu (`UNLIMITED`, `LIMIT`, `TIMEOUT`) i za běhu s nabídkou restartu. |
-| `9` | **JSON scénáře** | Znovunačtení aktuálního JSON souboru po úpravě na disku (i za běhu) nebo výběr jiného scénáře z `config/`. |
+| `8` | **Režim a procesy** | Nastavení počtu procesů a režimu (`UNLIMITED`, `LIMIT`, `TIMEOUT`). |
+| `9` | **JSON scénáře** | Znovunačtení aktuálního JSON souboru po úpravě na disku nebo výběr jiného scénáře z `config/`. |
 | `10` | **LOG** | Vypíše posledních 20 záznamů z crash-safe logu procesů a vláken (`logs/activity_*.log`). |
 | `0` | **EXIT** | Bezodkladně ukončí všechny procesy, uvolní `lock.dat` a zavře aplikaci. |
 
