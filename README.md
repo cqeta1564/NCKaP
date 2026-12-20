@@ -2,7 +2,7 @@
 
 Konzolová aplikace v jazyce **Python 3** pro generování a vyhledávání přípustných rozpisů 12hodinových (denních a nočních) lékařských služeb s využitím **skutečného fyzického paralelismu (`multiprocessing`)**.
 
-Školní projekt předmětu **Programové vybavení (PV)** na **SPŠE Ječná** (autor: **Matyáš Potocký**).  
+Školní projekt předmětu **Programové vybavení (PV)** na **SPŠE Ječná** (autor: **Matyas Potocký**).  
 Kompletní dokumentace je v souboru [`doc/documentation.md`](doc/documentation.md).
 
 ---

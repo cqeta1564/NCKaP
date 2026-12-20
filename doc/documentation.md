@@ -5,7 +5,7 @@
 ## 1. Identifikace projektu
 
 - **Název projektu:** Plánování směn v malé nemocnici (NCKaP)
-- **Autor:** Matyáš Potocký
+- **Autor:** Matyas Potocký
 - **Kontaktní údaje:** `cqeta1564@gmail.com` (GitHub: `https://github.com/cqeta1564/NCKaP`)
 - **Název školy:** Střední průmyslová škola elektrotechnická, Praha 2, Ječná 30
 - **Předmět a charakter díla:** Školní projekt vypracovaný v rámci předmětu **Programové vybavení (PV)** ve 4. ročníku (školní rok 2026/2027)
